@@ -5862,7 +5862,40 @@
     "quality": "MEDIUM",
     "quality_score": 0.55,
     "topics": "macro, alternatives, private markets, hedge funds",
-    "notes": "[auto-stall 2026-11-26] seed->inaccessible after 8d stuck Red Thread + HF bulletins; hub JS-loaded, no dated index"
+    "notes": "[auto-stall 2026-11-26] seed->inaccessible after 8d stuck Red Thread + HF bulletins; hub JS-loaded, no dated index",
+    "template_attempts": [
+      {
+        "at": "2026-11-28T18:03:22+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "playwright",
+          "wait_selector": "article.sdactivitystreamtile__tile",
+          "card": "article.sdactivitystreamtile__tile",
+          "link": "a.sdactivitystream__itemMainLink",
+          "date": "span.sdactivitystreamtile__date",
+          "path_prefix": "/global/en/assetmanagement/insights/investment-outlook/",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.ubs.com/global/en/assetmanagement/insights.html",
+        "ok": false,
+        "rows": 1,
+        "dated": 1,
+        "problems": [
+          "only 1 row(s), need 3"
+        ],
+        "sample": [
+          {
+            "title": "Rebuilding diversification: China, Asia and the next opportunity set",
+            "url": "https://www.ubs.com/global/en/assetmanagement/insights/investment-outlook/articles/rebuilding-diversification.html",
+            "date": "2026-02-12"
+          }
+        ]
+      }
+    ],
+    "synthesis_attempted_at": "2026-11-28T18:03:44.403283+00:00",
+    "synthesis_outcome": "failed",
+    "synthesis_failure_reason": "requests/curl get Akamai 403 on every ubs.com URL (incl. robots.txt, sitemap.xml); Playwright loads /assetmanagement/insights.html (200) with 27 dated sdactivitystreamtile cards, but every card dated after 2026-02-12 is a cross-divisional-adp repost (WM CIO Paul Donovan/house view, Investment Bank, Swiss retail guides on inheritance law/mortgages); UBS AM's own cards are 7 pinned pieces dated 2023-11-17..2026-02-12. Section URLs (investment-outlook.html, asset-class-perspectives*.html, thematic-viewpoints.html) render the hub (canonical=insights.html); market-updates.html has 0 dated cards; the-red-thread.html timed out at networkidle 25s. A card_list on the hub with path_prefix /global/en/assetmanagement/insights/ technically returns 10 dated rows but all are reposts, so it was not recorded; the AM-only investment-outlook prefix returned 1 row. Untried: the CaaS listing API /bin/ubs/caas/v2/searchContentAbstracts (POST, only callable inside a browser session past Akamai)."
   },
   {
     "id": "eagle-capital",
