@@ -14458,6 +14458,26 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-11-29": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-11-10",
+          "article_urls": [
+            "https://partners-cap.com/insights/the-liquidity-event-a-hundred-year-decision/",
+            "https://partners-cap.com/insights/inflections-us-midterms-deliver-seismic-shift/",
+            "https://partners-cap.com/insights/inflections-bond-yields-rising-like-its-1999/",
+            "https://partners-cap.com/insights/inflections-a-long-term-framework-for-investing-in-an-ai-world/",
+            "https://partners-cap.com/insights/inflections-spacex-and-the-2026-ipo-wave-what-it-means-for-the-broader-market/",
+            "https://partners-cap.com/insights/beyond-the-split-screen-inflation-meets-bonds-and-equities/",
+            "https://partners-cap.com/insights/sustainable-investing-report-2025-26/",
+            "https://partners-cap.com/insights/insights-2026/insights-2026-absolute-return/",
+            "https://partners-cap.com/insights/insights-2026-view-on-venture-capital/",
+            "https://partners-cap.com/insights/insights-2026/insights-2026-real-estate-and-infrastructure/"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -14594,6 +14614,14 @@
           "error": "No new (un-sampled) article links available",
           "day": 5,
           "date": "2026-11-28"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No new (un-sampled) article links available",
+          "day": 6,
+          "date": "2026-11-29"
         }
       ]
     },
@@ -14625,6 +14653,22 @@
           "fetcher_used": true
         },
         "2026-11-28": {
+          "accessible": true,
+          "article_count": 6,
+          "date_count": 6,
+          "newest_date": "2026-11-23",
+          "article_urls": [
+            "https://www.gcmgrosvenor.com/2026/11/23/the-blueprint-for-continuation-vehicles-expanding-the-opportunity-set-in-private-equity/",
+            "https://www.gcmgrosvenor.com/2026/11/17/beyond-the-track-record-identifying-the-next-generation-of-investment-managers/",
+            "https://www.gcmgrosvenor.com/2026/10/20/from-funds-to-platforms-the-shift-to-enterprise-value-in-real-estate-investing/",
+            "https://www.gcmgrosvenor.com/2026/09/29/in-conversation-how-gcm-grosvenor-is-evolving-for-opportunity/",
+            "https://www.gcmgrosvenor.com/2026/09/18/the-blueprint-for-co-investments-investing-directly-in-private-equity/",
+            "https://www.gcmgrosvenor.com/2026/08/04/tailwinds-for-opportunistic-investing-today/"
+          ],
+          "error": null,
+          "fetcher_used": true
+        },
+        "2026-11-29": {
           "accessible": true,
           "article_count": 6,
           "date_count": 6,
@@ -14697,6 +14741,33 @@
           "js_only_checked": 2,
           "day": 2,
           "date": "2026-11-28"
+        },
+        {
+          "sampled": 2,
+          "articles": [
+            {
+              "url": "https://www.gcmgrosvenor.com/2026/09/29/in-conversation-how-gcm-grosvenor-is-evolving-for-opportunity/",
+              "relevance": 0.85,
+              "depth": 0.45,
+              "extractable": 0.3,
+              "overall": 0.58,
+              "notes": "Q&A on credit secondaries market opportunity and strategy, but only excerpt/teaser text provided with 'Read More' link"
+            },
+            {
+              "url": "https://www.gcmgrosvenor.com/2026/08/04/tailwinds-for-opportunistic-investing-today/",
+              "relevance": 0.9,
+              "depth": 0.4,
+              "extractable": 0.25,
+              "overall": 0.57,
+              "notes": "Infrastructure investment thesis covering AI and power demand trends, but only headline and summary snippet available behind 'Read More' link"
+            }
+          ],
+          "avg_score": 0.575,
+          "error": null,
+          "js_only_count": 0,
+          "js_only_checked": 0,
+          "day": 3,
+          "date": "2026-11-29"
         }
       ]
     },
@@ -14712,6 +14783,26 @@
       "end_date": null,
       "daily_checks": {
         "2026-11-28": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-10-13",
+          "article_urls": [
+            "https://www.sculptor.com/news/2026-10-13-asset-based-finance-structure-collateral-control",
+            "https://www.sculptor.com/news/2026-10-13-credit-investing-across-the-spectrum-and-cycle",
+            "https://www.sculptor.com/news/2026-10-13-multi-strategy-dynamic-capital-allocation",
+            "https://www.sculptor.com/news/2026-10-13-real-estate-where-non-traditional-meets-opportunity",
+            "https://www.sculptor.com/news/2026-10-13-sculptor-built-on-collaboration-and-continuity",
+            "https://www.sculptor.com/news/2025-11-18-convertible-arbitrage-market-dynamics",
+            "https://www.sculptor.com/news/2025-11-01-what-we-see-unlocking-value-across-the-vast-universe-of-asset-based-finance",
+            "https://www.sculptor.com/news/2024-06-11-opportunistic-lending-era-replaces-default-cycle",
+            "https://www.sculptor.com/news/2024-06-05-convertible-arbitrage-market-dynamics",
+            "https://www.sculptor.com/news/2024-04-03-merger-arbitrage-revisited"
+          ],
+          "error": null,
+          "fetcher_used": true
+        },
+        "2026-11-29": {
           "accessible": true,
           "article_count": 10,
           "date_count": 10,
@@ -14769,9 +14860,44 @@
           "js_only_checked": 0,
           "day": 1,
           "date": "2026-11-28"
+        },
+        {
+          "sampled": 3,
+          "articles": [
+            {
+              "url": "https://www.sculptor.com/news/2026-10-13-real-estate-where-non-traditional-meets-opportunity",
+              "relevance": 0.6,
+              "depth": 0.2,
+              "extractable": 0.7,
+              "overall": 0.46,
+              "notes": "Marketing/brand video about Sculptor's real estate strategy; minimal substantive analysis, mostly promotional messaging with heavy disclaimers."
+            },
+            {
+              "url": "https://www.sculptor.com/news/2026-10-13-sculptor-built-on-collaboration-and-continuity",
+              "relevance": 0.4,
+              "depth": 0.1,
+              "extractable": 0.6,
+              "overall": 0.32,
+              "notes": "Corporate brand/culture video with no investment analysis; purely promotional content about firm collaboration and tenure."
+            },
+            {
+              "url": "https://www.sculptor.com/news/2025-11-18-convertible-arbitrage-market-dynamics",
+              "relevance": 0.9,
+              "depth": 0.8,
+              "extractable": 0.95,
+              "overall": 0.87,
+              "notes": "Substantive convertible arbitrage market analysis with specific data on issuance trends, AI impact (~20% of 2025 issuance), refinancing dynamics, and forward outlook for 2026."
+            }
+          ],
+          "avg_score": 0.55,
+          "error": null,
+          "js_only_count": 0,
+          "js_only_checked": 0,
+          "day": 2,
+          "date": "2026-11-29"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-11-28"
+  "last_summary_sent_date": "2026-11-29"
 }
