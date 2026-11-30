@@ -3131,6 +3131,51 @@ def _fetch_content_eagle_capital(article: dict) -> Optional[tuple[Path, str]]:
     return (content_path, "ok")
 
 
+def _fetch_content_partners_capital(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch Partners Capital insight content via requests (SSR WordPress).
+
+    The listing is partners-cap.com/insights/ (a card_list template). The
+    page is built with Beaver Builder; the body is the post-content module
+    (`.fl-module-fl-post-content .fl-module-content`): "Inflections" notes
+    carry 7.6-10.9k chars there (measured 2026-11-30). Reports ("The
+    Liquidity Event", "Insights 2026 | View on ...", the Sustainable
+    Investing Report) carry a 0.9-1.6k-char lead plus a /wp-content/uploads/
+    PDF; when the page text is under 2,000 chars that PDF is read and kept
+    if it opens with the title and is longer than the page text.
+    """
+    url = article["url"]
+    log.info("  Partners Capital: fetching article page %s", url)
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        log.error("  Partners Capital: fetch failed: %s", e)
+        return None
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    body = soup.select_one(".fl-module-fl-post-content .fl-module-content")
+    text = ""
+    if body is not None:
+        for tag in body.select("script, style, aside, nav, form, button"):
+            tag.decompose()
+        text = _normalize_html(str(body), "p, li, h2, h3, h4")
+    else:
+        log.warning("  Partners Capital: no post-content module on page: %s", url)
+    if len(text) < 2000:
+        link = soup.select_one('a[href*="/wp-content/uploads/"][href$=".pdf"]')
+        pdf_text = _linked_article_pdf(link, url, article.get("title", ""), "Partners Capital")
+        if len(pdf_text) > len(text):
+            text = pdf_text
+    if not _check_min_content_length(text, 500):
+        log.warning("  Partners Capital: extracted text too short (%d chars)", len(text))
+        return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  Partners Capital: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3189,6 +3234,7 @@ CONTENT_FETCHERS = {
     "polen-capital": _fetch_content_polen_capital,
     "oakmark": _fetch_content_oakmark,
     "eagle-capital": _fetch_content_eagle_capital,
+    "partners-capital": _fetch_content_partners_capital,
 }
 
 

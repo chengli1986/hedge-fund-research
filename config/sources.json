@@ -1398,6 +1398,34 @@
       "notable_authors": [],
       "expected_hostname": "eaglecap.com",
       "fetch_shape": "card_list"
+    },
+    {
+      "id": "partners-capital",
+      "strategy_tags": [
+        "multi_asset",
+        "macro",
+        "private_equity",
+        "esg_climate"
+      ],
+      "name": "Partners Capital",
+      "short_name": "Partners Capital",
+      "url": "https://partners-cap.com/insights/",
+      "method": "ssr",
+      "frequency": "monthly",
+      "description": "London-founded outsourced investment office (2001, Stan Miranda and Paul Dimitruk; ~$77B AUM), acting as a full-discretion CIO for endowments, foundations, families and senior investment professionals. Builds customized multi-asset portfolios across public markets, hedge funds, private equity, venture, real estate and infrastructure from a global manager network.",
+      "notable_authors": [],
+      "expected_hostname": "partners-cap.com",
+      "listing_template": {
+        "type": "card_list",
+        "fetch": "requests",
+        "card": "a.insight-card",
+        "link": "self",
+        "title": ".insight-card__title",
+        "date": ".insight-card__date",
+        "path_prefix": "/insights/",
+        "sort": "date_desc"
+      },
+      "listing_template_active": true
     }
   ]
 }

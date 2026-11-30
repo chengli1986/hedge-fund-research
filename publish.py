@@ -111,6 +111,7 @@ BADGE_COLORS: dict[str, str] = {
     "polen-capital": "#806048",             # Polen warm taupe-brown (same grid search, HLS saturation <=0.85 and lightness >=0.25, with all 54 existing: min RGB dist 50.4 — 50.4 to #5d4037 Acadian umber, 50.9 to #556b2f KKR olive, 51.2 to #887078 Madison; WCAG AA 5.7:1 on white)
     "oakmark": "#308010",                   # Oakmark oak-leaf green (same grid search with all 55 existing: min RGB dist 49.4 — 49.4 to #1e7f3e Brookfield, 52.6 to #556b2f KKR olive; WCAG AA 5.0:1 on white)
     "eagle-capital": "#b048c0",             # Eagle orchid (same grid search with all 56 existing: min RGB dist 49.5 — 49.5 to #9034e0 Fiera, 51.9 to #9b6be0 GMO, 51.9 to #a31fa3 Loomis; WCAG AA 4.6:1 on white)
+    "partners-capital": "#8800c8",          # Partners violet (grid search with all 57 existing, contrast 4.5-9: min RGB dist 55.0 — 55.0 to Hamilton Lane, 55.3 to Loomis, 57.8 to Fiera; WCAG AA 7.3:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -523,6 +524,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "纽约长线价值投资机构，1988 年由曾为 Duke Endowment 管理投资的 Ravenel Curry 创立，100% 员工持有的独立合伙企业，总资产约 365 亿美元。集中持有美国大盘股，以五到十年的视角投资，投资理念建立在持有期限、价值导向与高信念三大支柱上。",
         "notable_en": "Run by Ravenel Curry and his son Boykin Curry; the firm's quarterly investor letters are long single-theme essays (AI capex, passive investing, private equity's capital cycle) explaining how it holds a concentrated portfolio through fast change.",
         "notable_zh": "由 Ravenel Curry 与其子 Boykin Curry 共同掌舵；季度投资者信件每期围绕一个主题长文（AI 资本开支、被动投资、私募股权资本周期等），阐述如何在快速变化中长期持有集中组合。",
+    },
+    "partners-capital": {
+        "founded": "2001", "aum": "~$77B", "hq": "London, United Kingdom",
+        "type_en": "Outsourced Investment Office / OCIO", "type_zh": "外包投资办公室 / OCIO",
+        "desc_zh": "2001 年由 Stan Miranda 与 Paul Dimitruk 在伦敦创立的全球外包投资办公室（OCIO），管理资产约 $77B。为大学捐赠基金、基金会、家族与资深投资人担任全权委托的首席投资官，跨公开市场、对冲基金、私募股权、风险投资、房地产与基础设施构建定制化多资产组合。",
+        "notable_en": "Runs endowment-style portfolios for foundations and families through a global manager network; publishes the \"Inflections\" macro notes and annual \"Insights\" asset-class outlooks.",
+        "notable_zh": "以捐赠基金模式为基金会与家族管理组合，依托全球外部管理人网络；定期发布「Inflections」宏观短评与年度「Insights」各资产类别展望。",
     },
 }
 
