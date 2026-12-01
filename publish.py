@@ -127,7 +127,7 @@ RECENT_DAYS = 90  # Articles older than this are folded behind a "Show older" to
 # ── Static fund profile data (displayed in Sources tab) ──
 _FUND_PROFILES: dict[str, dict] = {
     "man-group": {
-        "founded": "1783", "aum": "~$229B", "hq": "London, UK",
+        "founded": "1783", "aum": "~$271B", "hq": "London, UK",
         "type_en": "Listed HF (LSE)", "type_zh": "上市对冲基金 (伦交所)",
         "desc_zh": "全球最大上市对冲基金。AHL 系统化量化与 GLG 主观宏观及信贷多策略并举，伦交所上市。最初为大宗商品经纪商，1980 年代转型资产管理。",
         "notable_en": "AHL Diversified ~15% annualized since 1990s; significant positive returns during 2008 financial crisis, providing genuine equity hedge.",
@@ -309,9 +309,9 @@ _FUND_PROFILES: dict[str, dict] = {
         "notable_zh": "美国中端市场直接借贷开创者；旗下 Ares Capital Corporation（NASDAQ: ARCC）是规模最大的上市 BDC。先后并购 Landmark Partners（2021）、AMP Capital 基础设施业务（2022）与 GLP Capital Partners 国际平台（2025），大幅扩展实物资产规模。",
     },
     "matthews-asia": {
-        "founded": "1991", "aum": "~$7.6B", "hq": "San Francisco, CA",
+        "founded": "1991", "aum": "~$6.0B", "hq": "San Francisco, CA",
         "type_en": "Asia/EM Equity Specialist", "type_zh": "亚洲/新兴市场股票专家",
-        "desc_zh": "专注亚洲与新兴市场股票的资产管理公司，1991 年创立，2026 年 7 月创始人 G. Paul Matthews 与执行主席 Mark Headley 完成控股权收购、回归独立私人持股，办公室设于旧金山与香港，管理规模约 76 亿美元。坚持主动、自下而上的基本面投资，覆盖中国、印度、日本及更广泛的新兴市场，产品线涵盖全市值成长、股息、小盘与创新主题，并新增主动型 ETF。",
+        "desc_zh": "专注亚洲与新兴市场股票的资产管理公司，1991 年创立，2026 年 7 月创始人 G. Paul Matthews 与执行主席 Mark Headley 完成控股权收购、回归独立私人持股，办公室设于旧金山与香港，管理规模约 60 亿美元。坚持主动、自下而上的基本面投资，覆盖中国、印度、日本及更广泛的新兴市场，产品线涵盖全市值成长、股息、小盘与创新主题，并新增主动型 ETF。",
         "notable_en": "One of the longest-established US-based Asia and emerging-markets equity specialists (founder G. Paul Matthews and Executive Chairman Mark Headley acquired controlling ownership in July 2026, returning the firm to independent ownership); expanded from mutual funds into active ETFs in 2022, with CIO Sean Taylor leading a San Francisco- and Hong Kong-based investment team.",
         "notable_zh": "美国历史最悠久的专注亚洲及新兴市场股票的投资机构之一（1991 年成立；2026 年 7 月创始人 G. Paul Matthews 与执行主席 Mark Headley 完成控股权收购，回归独立所有）；2022 年从共同基金扩展至主动型 ETF，由首席投资官 Sean Taylor 领导旧金山与香港两地的投研团队。",
     },
