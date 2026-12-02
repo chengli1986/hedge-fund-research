@@ -1152,8 +1152,16 @@ def fetch_researchaffiliates(source: dict) -> list[dict]:
             continue
         seen_urls.add(url)
 
-        img = item.find("img", alt=True)
-        title = (img.get("alt") or "").strip() if img else ""
+        # 2026-11 markup: card images became lazy placeholders with no <img alt>, and
+        # the title sits in a ckeditor-szg-h* heading div (h3-5 on the listing). Only
+        # the featured card kept an alt, so from 2026-11-04 one article was found a
+        # run and on 2026-12-03 none. The alt and the old flex-col layout stay as
+        # fallbacks.
+        heading = item.select_one('[class*="ckeditor-szg-h"]')
+        title = heading.get_text(" ", strip=True) if heading else ""
+        if not title:
+            img = item.find("img", alt=True)
+            title = (img.get("alt") or "").strip() if img else ""
         if not title:
             text_block = item.select_one("div.flex.flex-col")
             if text_block:

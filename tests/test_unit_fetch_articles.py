@@ -760,6 +760,45 @@ class TestFetchResearchAffiliates:
         assert articles[1]["title"] == "Winning the Long Game with RAFI"
         assert articles[1]["date"] == "2026-03-31"
 
+    def test_parses_lazy_image_cards(self):
+        """2026-11 markup: the card image is a lazy placeholder with no <img alt>, and
+        the title sits in a ckeditor-szg-h* div. Only the featured card still had an
+        alt from 2026-11-04, so the fetcher found 1 article a run; on 2026-12-03 it
+        found 0. Trimmed from the live page."""
+        card = """
+        <a class="group flex flex-col !text-inherit" href="/insights/publications/articles/{slug}">
+          <div class="relative w-full self-start lg:max-w-none"><div class="w-full relative">
+            <div class="w-full rounded overflow-hidden" style="aspect-ratio:1920/1080">
+              <div class="h-full w-full"></div><style>@keyframes shimmer {{}}</style>
+            </div></div></div>
+          <div class="mt-[16px] flex gap-[12px]">
+            <div class="ckeditor-szg-eyebrow szg-light-blue">{date}</div>
+            <div class="ckeditor-szg-eyebrow szg-black">Capital Market Insight</div>
+          </div>
+          <div class="ckeditor-szg-h3-5 szg-black pt-[10px] group-hover:underline">{title}</div>
+          <div class="ckeditor-szg-p1-body szg-black hidden pt-[10px] lg:block">Resurgent inflation, not bond vigilantes...</div>
+          <div class="pt-[12px] text-[14px]"><span class="szg-light-blue">| </span>Colin Suvak</div>
+        </a>"""
+        html = "<html><body><div class='grid'>" + "".join([
+            card.format(slug="1125-capital-market-insights-the-developed-market-inflation-vigilante",
+                        date="OCT 2026", title="The Developed Market Inflation Vigilante"),
+            card.format(slug="1124-cio-insights-alignment-in-the-time-of-dispersion",
+                        date="SEP 2026",
+                        title="Alignment in the Time of Dispersion: Introducing Syzygy Asset Management"),
+        ]) + "</div></body></html>"
+        with patch("fetch_articles._get_playwright_page", return_value=html):
+            articles = fetch_researchaffiliates(self.SOURCE)
+
+        assert [a["title"] for a in articles] == [
+            "The Developed Market Inflation Vigilante",
+            "Alignment in the Time of Dispersion: Introducing Syzygy Asset Management",
+        ]
+        assert articles[0]["url"] == ("https://www.syzygyassetmanagement.com/insights/publications/"
+                                      "articles/1125-capital-market-insights-the-developed-market-inflation-vigilante")
+        assert articles[0]["date_raw"] == "OCT 2026"
+        assert articles[0]["date"] == "2026-10-31"
+        assert articles[1]["date_raw"] == "SEP 2026"
+
     def test_dedups_repeated_anchors(self):
         """Site renders the same article in multiple rails — dedup by URL."""
         html = """
