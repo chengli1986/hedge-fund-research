@@ -75,6 +75,41 @@ GMIA_TEST_STATE_ROOT = os.path.realpath(_tempfile.mkdtemp(prefix="gmia-publish-s
 os.environ["GMIA_PUBLISH_STATE_ROOT"] = GMIA_TEST_STATE_ROOT
 _atexit.register(_shutil.rmtree, GMIA_TEST_STATE_ROOT, True)
 
+# live-pages P2a：测试模式的唯一开关＝PUBLISH_SH_TEST_ROOT（任务书实现选择第 3、13 条）。无条件新建一个会话级测试根
+# （不沿用外面传进来的值），本进程与所有子进程（profile-refresh、pipeline 的 shell 测试、交接演练）都按它进测试模式；
+# 各用例要独立的根时自己 monkeypatch 成 tmp_path 下的新根。读端从仓内 vendored 固定版本 import。
+GMIA_TEST_LIVE_ROOT = os.path.realpath(_tempfile.mkdtemp(prefix="gmia-live-test-root-"))
+os.environ["PUBLISH_SH_TEST_ROOT"] = GMIA_TEST_LIVE_ROOT
+os.environ["GMIA_LIVE_TEST_LIVESTATE_DIR"] = str(
+    REPO_ROOT / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub")
+for _k in [k for k in os.environ if k.startswith("LIVEPAGES_")]:
+    del os.environ[_k]
+_atexit.register(_shutil.rmtree, GMIA_TEST_LIVE_ROOT, True)
+
+# 进程内审计钩子：测试写 /var/www/overview、~/docs-site、~/.local/state、~/.local/lib/livepub（以及不在生产检出里
+# 跑时的 ~/hedge-fund-research）一律抛异常（tests/live_guard.py）。
+# 只有在 profile-refresh 的沙箱（只复制了 conftest.py 的最小仓）里 live_guard.py 不存在时才跳过；仓里有这个文件却
+# import 失败 → 照样报错，不静默降级。
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+if (REPO_ROOT / "tests" / "live_guard.py").exists():
+    import live_guard as _live_guard  # noqa: E402
+    _live_guard.install()
+else:
+    _live_guard = None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_live_pages_prod_changes():
+    """会话首尾核 ~/.local/lib/livepub、A 的登记、生产票目录的 inode＋mtime＋大小不变（这些路径生产上没有定时写入者）。"""
+    if _live_guard is None:
+        yield
+        return
+    before = _live_guard.fingerprint()
+    yield
+    after = _live_guard.fingerprint()
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    assert not changed, "测试会话期间生产实时页路径有变化：\n  " + "\n  ".join(changed)
+
 PRODUCTION_DIRS = ("logs", "config", "data", "content", "pending_profiles")
 
 # Filled by the redirect fixture with each module's TRUE path, captured before
