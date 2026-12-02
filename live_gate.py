@@ -244,3 +244,37 @@ def load(mode: Mode) -> Loaded:
         raise RefuseError(f"C 根不一致：livestate {roots.deploy} ≠ GMIA {deploy_root(mode)}")
     return Loaded(ls=ls, fs=sys.modules["fsutil"], arch=sys.modules["archive"], lp=lp, release=release,
                   roots=roots, mode=mode)
+
+
+# ================================================================ C 写入闸门（设计 §2.2；调用方已持 GMIA 锁）
+
+def gate(L: Loaded, page: str, *, allow_ticket: str | None = None, for_baseline: bool = False):
+    """在 GMIA 锁内：读 A 的登记（须 direct_c、handed_over_kept 或 removed、owner＝hedge-fund-research），查覆盖本页
+    的非终态交接票。登记 legacy/missing/error、工作区≠HEAD、absent 且历史出现过 direct_c、票读不出 → 2，不降级。
+    例外①for_baseline：在票下允许（交接时取底稿）；例外②allow_ticket：只放行恰好这一张票，具体是否获批由
+    调用方（resolve / clear-orphans）再按票的种类、阶段、获批清单核。返回登记（livestate.Registry）。"""
+    ls = L.ls
+    if page not in GMIA_PAGES:
+        raise RefuseError(f"{page!r} 不是 GMIA 实时页")
+    try:
+        reg = ls.live_registry(L.roots)
+    except Exception as e:  # noqa: BLE001 — RegistryError 及任何读不出
+        raise RefuseError(f"登记读不出或不合法：{e}") from e
+    e = reg.pages.get(page)
+    if e is None or not reg.is_direct_c(page) or e.state not in ("handed_over_kept", "removed"):
+        desc = "缺" if e is None else f"{e.write_mode}/{e.state}"
+        raise RefuseError(f"{page} 登记是 {desc}：GMIA 新代码只写已交接（direct_c）的页")
+    if e.owner != OWNER:
+        raise RefuseError(f"{page} 登记 owner {e.owner!r} ≠ {OWNER!r}")
+    tks = nonterminal_tickets(L, page)
+    if tks and not (for_baseline or (allow_ticket and [t["tid"] for t in tks] == [allow_ticket])):
+        raise RefuseError(f"{page} 有非终态交接票 {[t['tid'] for t in tks]}（交接期间停发）")
+    return reg
+
+
+def nonterminal_tickets(L: Loaded, page: str) -> list:
+    """覆盖本页的非终态票；票目录读不出、有坏票 → 2（不降级）。不拿票锁（票是 rename 原子写）。"""
+    try:
+        return L.ls.nonterminal_tickets_for([page], L.roots)
+    except Exception as e:  # noqa: BLE001
+        raise RefuseError(f"交接票读不出：{e}") from e
