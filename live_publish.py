@@ -1,0 +1,1316 @@
+#!/usr/bin/env python3
+"""GMIA 两张实时页直写 C 的写端（live-pages P2a；设计 V0.7 §2.3～§2.7、§5.1、§6.1）。
+
+结构逐段对照 livepub（docs-site tools/livepub/livepub.py 33194de5 的 publish/baseline/resolve/clear_orphans），
+语义相同；不同处只有 GMIA 专条：
+  - 锁＝GMIA 锁 ~/.local/state/gmia-publish/lock（livestate.lock_for），日报/月度等 120 秒、健康页 20 秒；
+    holder 记录写同目录 lock.holder。从不拿站点锁、livepub 页锁、票目录锁。
+  - 状态目录 ~/.local/state/gmia-publish/<页>/，格式与 livepub 完全相同（runs/、resolve/、backup/、handover/、
+    archive/、records.jsonl、STOP、runs/<ID>.exit），livestate 采样、交接票命令直接读它。
+  - C 两件权限 0o664（与旧 publish_html 相同，生产实测 -rw-rw-r--）。
+  - 记录的 owner＝source_repo＝"hedge-fund-research"；source_sha＝GMIA 检出 HEAD（取不到写 null）；done 记录可多一个
+    note（只允许 "source dirty: <文件>"、"source sha unavailable"，P1c 补丁 1/4）。
+  - 业务预检（4）在入口里、拿锁之前做；本模块不做。
+读端（登记、票、路径、日志分类、记录合格校验）只用固定版本 livestate 的只读函数；文件原语（原子写、fsync、
+逐级建目录、锁等待）与归档用同一固定版本的 fsutil/archive，以保证与读端字节级兼容（见 live_gate）。
+
+退出码（设计 §2.6）：0 成功（含 WARN「已发布，日志待结案」）；2 参数/身份/登记/自检/状态目录/票；5 拿锁、空间、
+备份、临时件失败或第 9 步分界前；6 第 4、5 步拒绝、第 9 步分界后、第 10～12 步失败；7 第 14 步失败。
+未捕获异常：第 9 步分界前 5、后 6。
+"""
+from __future__ import annotations
+
+import errno
+import gzip
+import json
+import os
+import re
+import signal
+import stat as _stat
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Mapping
+
+import live_gate
+from live_gate import (GMIA_PAGES, HEALTH_PAGE, MAIN_PAGE, OWNER, LiveError, Loaded, NotWrittenError,  # noqa: F401
+                       PendingError, RecordError, RefuseError)
+
+BJT = timezone(timedelta(hours=8))
+MAX_SRC = 64 << 20
+GIB = 1 << 30
+MIN_INODES = 10000
+KEEP_BACKUPS = 3
+LIVE_MODE = 0o664
+WAIT_PUBLISH = 120.0     # 日报、月度（publish.py）
+WAIT_HEALTH = 20.0       # 健康页（publish_health.py）
+RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9a-f]{6}$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+DONE_PHASES = frozenset({"done", "resolved"})
+OK_RESULTS = frozenset({"done", "baseline", "absent", "accepted", "restored"})
+RECORD_KEYS = frozenset({"v", "run_id", "resolve_id", "ts_utc", "ts_bjt", "page", "owner", "tool_release",
+                         "registry_commit", "source_repo", "source_sha", "input_digest", "html_sha256", "gz_sha256",
+                         "bytes", "backup_dir", "result", "archive"})     # ＝livepub.RECORD_KEYS（测试钉住）
+SOURCE_FILES = ("config/sources.json", "publish.py")    # note「source dirty:」只能列这几个（P1c 补丁 4）
+NOTE_SHA_UNAVAILABLE = "source sha unavailable"
+
+
+@dataclass
+class LiveResult:
+    rc: int
+    run_id: str | None = None
+    html_sha256: str | None = None
+    gz_sha256: str | None = None
+    warn: list = field(default_factory=list)
+    preview: bool = False
+    info: dict = field(default_factory=dict)
+
+
+# ================================================================ 上下文与注入点
+
+class Ctx:
+    def __init__(self, L: Loaded):
+        self.L = L
+        self.ls, self.fs, self.arch = L.ls, L.fs, L.arch
+        self.roots = L.roots
+        self.release = L.release
+        env = L.mode.env if L.mode.test else {}
+        self.kill_at = set(filter(None, env.get("GMIA_LIVE_TEST_KILL_AT", "").split(",")))
+        self.faults: dict[str, int] = {}
+        for item in filter(None, env.get("GMIA_LIVE_TEST_FAULT", "").split(",")):
+            name, _, num = item.partition(":")
+            self.faults[name] = int(num) if num.isdigit() else errno.EIO
+        pa = env.get("GMIA_LIVE_TEST_PAUSE_AT", "")
+        self.pause_at, _, secs = pa.partition(":")
+        try:
+            self.pause_s = min(float(secs), 60.0) if self.pause_at else 0.0
+        except ValueError:
+            self.pause_s = 0.0
+
+    def point(self, name: str) -> None:
+        """测试注入点（只在测试模式）：GMIA_LIVE_TEST_PAUSE_AT=<点>:<秒> 停；GMIA_LIVE_TEST_KILL_AT=<点>[,…] 在这里
+        SIGKILL 自己；GMIA_LIVE_TEST_FAULT=<点>:<errno>[,…] 在这里抛 OSError。生产模式下这些变量出现即 2。"""
+        if self.pause_at == name and self.pause_s > 0:
+            time.sleep(self.pause_s)
+        if name in self.kill_at:
+            os.kill(os.getpid(), signal.SIGKILL)
+        if name in self.faults:
+            raise OSError(self.faults[name], f"注入故障 {name}")
+
+
+class Run:
+    def __init__(self) -> None:
+        self.run_id: str | None = None
+        self.sd: Path | None = None
+        self.info: dict = {}
+        self.warn: list[str] = []
+        self.after_intent = False
+
+
+# ================================================================ 状态目录
+
+def new_run_id(now: datetime) -> str:
+    return f"{now.strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}-{os.urandom(3).hex()}"
+
+
+def sd_of(ctx: Ctx, page: str) -> Path:
+    return ctx.ls.state_dir_for(page, ctx.roots)
+
+
+def ensure_state_dir(ctx: Ctx, page: str) -> Path:
+    """首次创建：从 GMIA 状态根的上一级往下逐级建，每级 fsync 父目录，0700（§2.3、L-28）。之后只核对。"""
+    sd = sd_of(ctx, page)
+    top = Path(ctx.roots.gmia_state).parent
+    try:
+        ctx.roots.verify_path(sd)
+    except Exception as e:  # noqa: BLE001
+        raise RefuseError(f"状态目录路径不合格：{e}") from e
+    ctx.fs.ensure_dir_chain(top, sd)
+    for sub in ("runs", "backup", "handover", "archive", "resolve"):
+        ctx.fs.ensure_dir_chain(sd, sd / sub)
+    verify_state_dir(ctx, sd)
+    if ctx.fs.read_or_none(sd / "records.jsonl") is None:
+        fd = os.open(sd / "records.jsonl", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        os.fsync(fd)
+        os.close(fd)
+        ctx.fs.fsync_dir(sd)
+    return sd
+
+
+def verify_state_dir(ctx: Ctx, sd: Path) -> None:
+    try:
+        ctx.roots.verify_path(sd)
+        for p in [sd] + [sd / s for s in ("runs", "backup", "handover", "archive", "resolve")]:
+            st = os.lstat(p)
+            if not _stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or (st.st_mode & 0o077):
+                raise RefuseError(f"状态目录不合格（不是 0700 的本用户目录）：{p}")
+    except FileNotFoundError as e:
+        raise RefuseError(f"状态目录不完整：{e.filename}（先 --baseline-live）") from e
+    except RefuseError:
+        raise
+    except Exception as e:  # noqa: BLE001 — OSError、RegistryError
+        raise RefuseError(f"状态目录读不出：{e}") from e
+
+
+def read_records(ctx: Ctx, sd: Path) -> list:
+    b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+    if b and not b.endswith(b"\n"):
+        raise PendingError("records.jsonl 尾部有残行（交给 --resolve-live）")
+    out = []
+    for i, ln in enumerate(b.split(b"\n")[:-1] if b else []):
+        try:
+            out.append(ctx.fs.loads(ln))
+        except Exception as e:  # noqa: BLE001
+            raise PendingError(f"records.jsonl 第 {i + 1} 行解析不了：{e}") from e
+    return out
+
+
+def _field(r: object, k: str) -> object:
+    return r.get(k) if isinstance(r, dict) else None
+
+
+def _is_ok_record(r: object) -> bool:
+    res = _field(r, "result")
+    return isinstance(res, str) and res in OK_RESULTS
+
+
+def read_log(ctx: Ctx, p: Path) -> dict:
+    return ctx.fs.loads(ctx.fs.read_regular(p, ctx.ls.LOG_READ_LIMIT))
+
+
+def set_phase(ctx: Ctx, sd: Path, log: dict, phase: str) -> dict:
+    log = dict(log, phase=phase, phase_at=ctx.fs.iso(ctx.fs.utc_now()))
+    ctx.fs.atomic_write_json(sd / "runs" / f"{log['run_id']}.json", log)
+    return log
+
+
+def _best_effort_phase(ctx: Ctx, sd: Path, log: dict, phase: str) -> None:
+    try:
+        set_phase(ctx, sd, log, phase)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def nonterminal_logs(ctx: Ctx, sd: Path, sub: str = "runs", done: frozenset = DONE_PHASES) -> list[Path]:
+    return [sd / sub / n for n in ctx.ls.nonterminal_log_names(sd / sub, frozenset(done), unreadable="include")]
+
+
+def c_pair(ctx: Ctx, page: str) -> tuple[bytes | None, bytes | None]:
+    d = Path(ctx.roots.deploy)
+    return ctx.fs.read_or_none(d / page, MAX_SRC * 4), ctx.fs.read_or_none(d / (page + ".gz"), MAX_SRC * 4)
+
+
+def pair_matches(ctx: Ctx, body: bytes | None, gz: bytes | None, html_sha: str | None, gz_sha: str | None) -> bool:
+    if html_sha is None and gz_sha is None:
+        return body is None and gz is None
+    if body is None or gz is None:
+        return False
+    if ctx.fs.sha256_bytes(body) != html_sha or ctx.fs.sha256_bytes(gz) != gz_sha:
+        return False
+    try:
+        return gzip.decompress(gz) == body
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def try_stop(ctx: Ctx, sd: Path, why: str) -> bool:
+    try:
+        ctx.point("stop_write")
+        ctx.fs.atomic_write(sd / "STOP", (why + "\n").encode("utf-8"))
+        return True
+    except OSError:
+        return False
+
+
+def write_exit(ctx: Ctx | None, sd: Path | None, run_id: str | None, rc: int) -> None:
+    """每次运行结束原子写 runs/<RUN>.exit（L-P1a-1）；写不成只打 WARN，不改退出码。"""
+    if ctx is None or sd is None or run_id is None:
+        return
+    try:
+        ctx.fs.atomic_write(sd / "runs" / f"{run_id}.exit",
+                            ctx.fs.dumps({"run_id": run_id, "rc": rc, "ts_utc": ctx.fs.iso(ctx.fs.utc_now())}))
+    except OSError as e:
+        print(f"WARN: 退出证据 {run_id}.exit 没写成：{e}", file=sys.stderr)
+
+
+def holder_path(ctx: Ctx) -> Path:
+    return Path(ctx.roots.gmia_lock).parent / "lock.holder"
+
+
+def write_holder(ctx: Ctx, run_id: str, cmd: str) -> None:
+    """拿到 GMIA 锁后写 holder 记录（格式同 livepub.write_holder）。写不成 → 5（C 没动）。"""
+    try:
+        ctx.fs.atomic_write_json(holder_path(ctx), {
+            "run_id": run_id, "pid": os.getpid(), "pid_start": ctx.fs.pid_start(os.getpid()),
+            "started_utc": ctx.fs.iso(ctx.fs.utc_now()), "cmd": cmd})
+    except OSError as e:
+        raise NotWrittenError(f"holder 记录写不成：{e}") from e
+
+
+def _tmp_names(ctx: Ctx, page: str, run_id: str) -> tuple[Path, Path]:
+    d = Path(ctx.roots.deploy)
+    return d / f".{page}.gmia-{run_id}.tmp", d / f".{page}.gz.gmia-{run_id}.tmp"
+
+
+def orphan_intents(sd: Path) -> list[tuple[str, Path]]:
+    out = []
+    for n in sorted(os.listdir(sd / "runs")):
+        if n.startswith(".") and n.endswith(".tmp"):
+            oid = n[1:-len(".tmp")]
+            if RUN_RE.fullmatch(oid) and not os.path.lexists(sd / "runs" / f"{oid}.json"):
+                out.append((oid, sd / "runs" / n))
+    return out
+
+
+def clear_orphan_intents(ctx: Ctx, sd: Path, page: str, run: Run, why: str) -> list[str]:
+    gone = []
+    for oid, f in orphan_intents(sd):
+        for t in _tmp_names(ctx, page, oid):
+            try:
+                os.unlink(t)
+            except FileNotFoundError:
+                pass
+        os.unlink(f)
+        gone.append(f.name)
+    if gone:
+        ctx.fs.fsync_dir(Path(ctx.roots.deploy))
+        ctx.fs.fsync_dir(sd / "runs")
+        msg = f"已结案孤立的意图临时件 {gone}（rename 前被打断；{why}）"
+        print(f"WARN: {msg}", file=sys.stderr)
+        run.warn.append(msg)
+    return gone
+
+
+def early_state_dir(ctx: Ctx, run: Run, page: str) -> None:
+    """拿锁之前就定下 run.sd（状态目录与 runs/ 已存在且路径核对通过时），让锁超时、闸门拒绝也能写 .exit。不建目录。"""
+    try:
+        sd = sd_of(ctx, page)
+        ctx.roots.verify_path(sd)
+        ctx.roots.verify_path(sd / "runs")
+        if not os.path.islink(sd) and not os.path.islink(sd / "runs") and (sd / "runs").is_dir():
+            run.sd = sd
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def take_lock(ctx: Ctx, wait_s: float) -> int:
+    """GMIA 锁：LOCK_EX|LOCK_NB 轮询（fsutil.flock_wait），到点 → 5。不用阻塞 flock＋alarm。"""
+    lk = Path(ctx.roots.gmia_lock)
+    try:
+        ctx.roots.verify_path(lk)
+        ctx.fs.ensure_dir_chain(Path(ctx.roots.gmia_state).parent, lk.parent)
+        fd = ctx.fs.open_lock(lk)
+    except Exception as e:  # noqa: BLE001 — OSError、RegistryError
+        raise NotWrittenError(f"GMIA 锁打不开：{e}") from e
+    ctx.point("lock_wait")
+    if not ctx.fs.flock_wait(fd, wait_s):
+        os.close(fd)
+        raise NotWrittenError(f"等 GMIA 锁 {wait_s:.0f} 秒仍未拿到（另一个 GMIA 写入在进行）")
+    return fd
+
+
+def _check_target(ctx: Ctx, page: str) -> None:
+    if page not in GMIA_PAGES:
+        raise RefuseError(f"{page!r} 不是 GMIA 实时页")
+    d = Path(ctx.roots.deploy)
+    try:
+        if d.is_symlink() or not d.is_dir():
+            raise RefuseError(f"C 根 {d} 不是目录或是链接")
+        for p in (d / page, d / (page + ".gz")):
+            if p.is_symlink():
+                raise RefuseError(f"目标 {p} 是链接")
+            if p.exists() and not p.is_file():
+                raise RefuseError(f"目标 {p} 不是普通文件")
+    except OSError as e:
+        raise RefuseError(f"目标读不出：{e}") from e
+
+
+def c_modes_ok(ctx: Ctx, page: str) -> bool:
+    d = Path(ctx.roots.deploy)
+    for name in (page, page + ".gz"):
+        try:
+            st = os.lstat(d / name)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        if st.st_mode & 0o777 != LIVE_MODE:
+            return False
+    return True
+
+
+# ================================================================ 记录
+
+def check_note(note: str | None) -> None:
+    """note 只允许「source dirty: <文件清单>」「source sha unavailable」两种，以「; 」连接（P1c 补丁 4）。"""
+    if note is None:
+        return
+    if not isinstance(note, str) or not note:
+        raise ValueError(f"note 不合格：{note!r}")
+    for part in note.split("; "):
+        if part == NOTE_SHA_UNAVAILABLE:
+            continue
+        if part.startswith("source dirty: "):
+            files = part[len("source dirty: "):].split(",")
+            if files and files == sorted(files) and len(set(files)) == len(files) \
+                    and all(f in SOURCE_FILES for f in files):
+                continue
+        raise ValueError(f"note 不合格：{note!r}")
+
+
+def make_record(ctx: Ctx, *, run_id: str | None, resolve_id: str | None, page: str, reg_commit: str,
+                source_sha: str | None, body: bytes | None, gz: bytes | None, backup_dir: str | None, result: str,
+                archive_res: dict | None, now: datetime, with_source: bool, note: str | None = None) -> dict:
+    rec = {"v": 1, "run_id": run_id, "resolve_id": resolve_id, "ts_utc": ctx.fs.iso(now),
+           "ts_bjt": now.astimezone(BJT).strftime("%Y-%m-%dT%H:%M:%S+08:00"), "page": page, "owner": OWNER,
+           "tool_release": ctx.release, "registry_commit": reg_commit,
+           "source_repo": OWNER if with_source else None, "source_sha": source_sha if with_source else None,
+           "input_digest": None if body is None else ctx.fs.sha256_bytes(body),
+           "html_sha256": None if body is None else ctx.fs.sha256_bytes(body),
+           "gz_sha256": None if gz is None else ctx.fs.sha256_bytes(gz),
+           "bytes": None if body is None else len(body), "backup_dir": backup_dir, "result": result,
+           "archive": archive_res}
+    if note is not None:
+        check_note(note)
+        rec["note"] = note
+    return rec
+
+
+def append_record(ctx: Ctx, sd: Path, rec: dict) -> None:
+    """追加一行，fsync，重读末尾确认这一行可解析且字段一致；任何一步失败抛 OSError。"""
+    line = ctx.fs.dumps_line(rec)
+    ctx.point("record_append")
+    fd = os.open(sd / "records.jsonl", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        view = memoryview(line)
+        while view:
+            k = os.write(fd, view)
+            view = view[k:]
+        ctx.point("record_fsync")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+    if not b.endswith(line) or ctx.fs.loads(b.rstrip(b"\n").rsplit(b"\n", 1)[-1]) != rec:
+        raise OSError("记录重读不符")
+
+
+# ================================================================ 第 4 步：自动结案（§2.5）
+
+def try_auto_close(ctx: Ctx, sd: Path, page: str, p: Path) -> bool:
+    try:
+        log = read_log(ctx, p)
+    except Exception:  # noqa: BLE001
+        return False
+    if not isinstance(log, dict) or log.get("phase") != "record_ok" or p.name != f"{log.get('run_id')}.json":
+        return False
+    if (sd / "STOP").exists() or nonterminal_logs(ctx, sd, "resolve", frozenset({"done"})):
+        return False
+    try:
+        recs = read_records(ctx, sd)
+    except PendingError:
+        return False
+    mine = [r for r in recs if _field(r, "run_id") == log["run_id"]]
+    if len(mine) != 1:
+        return False
+    r = mine[0]
+    new = log.get("new") or {}
+    if (r.get("result"), r.get("html_sha256"), r.get("gz_sha256"), r.get("registry_commit")) != \
+            ("done", new.get("html"), new.get("gz"), log.get("registry_commit")):
+        return False
+    body, gz = c_pair(ctx, page)
+    if not pair_matches(ctx, body, gz, new.get("html"), new.get("gz")):
+        return False
+    try:                       # 结案前重新 fsync 记录文件与 runs/（L-34）
+        ctx.point("autoclose_fsync")
+        fd = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        ctx.fs.fsync_dir(sd / "runs")
+        set_phase(ctx, sd, log, "done")
+    except OSError:
+        return False
+    return True
+
+
+# ================================================================ publish（§2.4 的 15 步）
+
+def _space_ok(path: Path, need: int) -> bool:
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize >= need and st.f_favail >= MIN_INODES
+
+
+def _rmtree_quiet(p: Path) -> None:
+    import shutil
+    shutil.rmtree(p, ignore_errors=True)
+
+
+def make_backup(ctx: Ctx, sd: Path, run_id: str, page: str, body: bytes | None, gz: bytes | None) -> Path:
+    bdir = sd / "backup" / run_id
+    try:
+        ctx.point("backup")
+        os.mkdir(bdir, 0o700)
+        sums = []
+        for name, b in ((page, body), (page + ".gz", gz)):
+            if b is None:
+                sums.append(f"absent  {name}")
+            else:
+                ctx.fs.write_new_file(bdir / name, b)
+                if ctx.fs.read_regular(bdir / name, len(b) + 1) != b:
+                    raise OSError(f"{bdir / name} 重读不符")
+                sums.append(f"{ctx.fs.sha256_bytes(b)}  {name}")
+        data = ("\n".join(sums) + "\n").encode("ascii")
+        ctx.fs.write_new_file(bdir / "SHA256SUMS", data)
+        ctx.point("backup_fsync")
+        ctx.fs.fsync_dir(bdir)
+        ctx.fs.fsync_dir(sd / "backup")
+        if ctx.fs.read_regular(bdir / "SHA256SUMS") != data:
+            raise OSError("SHA256SUMS 重读不符")
+        return bdir
+    except OSError as e:
+        _rmtree_quiet(bdir)
+        raise NotWrittenError(f"备份失败：{e}") from e
+
+
+def read_backup(ctx: Ctx, bdir: Path, page: str) -> tuple[bytes | None, bytes | None, str]:
+    sums_b = ctx.fs.read_regular(bdir / "SHA256SUMS")
+    want = {}
+    for ln in sums_b.decode("ascii").splitlines():
+        h, _, n = ln.partition("  ")
+        want[n] = h
+    out = []
+    for name in (page, page + ".gz"):
+        if want.get(name) == "absent":
+            out.append(None)
+            continue
+        b = ctx.fs.read_regular(bdir / name, MAX_SRC * 4)
+        if ctx.fs.sha256_bytes(b) != want.get(name):
+            raise OSError(f"备份 {bdir.name}/{name} 与 SHA256SUMS 不符")
+        out.append(b)
+    return out[0], out[1], ctx.fs.sha256_bytes(sums_b)
+
+
+def write_c_temps(ctx: Ctx, page: str, run_id: str, body: bytes, gz: bytes) -> tuple[Path, Path]:
+    tb, tg = _tmp_names(ctx, page, run_id)
+    try:
+        ctx.point("c_temps")
+        for p, b in ((tb, body), (tg, gz)):
+            ctx.fs.write_new_file(p, b, LIVE_MODE, exact_mode=True)
+        ctx.fs.fsync_dir(Path(ctx.roots.deploy))
+        for p, b in ((tb, body), (tg, gz)):
+            if ctx.fs.read_regular(p, len(b) + 1) != b:
+                raise OSError(f"{p} 重读不符")
+        return tb, tg
+    except OSError as e:
+        for p in (tb, tg):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+        raise NotWrittenError(f"写临时件失败：{e}") from e
+
+
+def restore_same_run(ctx: Ctx, page: str, run_id: str, body: bytes | None, gz: bytes | None) -> bool:
+    """同次恢复：用本次备份字节重建临时件 → 依次替换 .gz、原件（旧的是 absent 就删除）→ fsync → 读回旧版。"""
+    d = Path(ctx.roots.deploy)
+    try:
+        ctx.point("restore")
+        for name, b in ((page + ".gz", gz), (page, body)):
+            tgt = d / name
+            if b is None:
+                try:
+                    os.unlink(tgt)
+                except FileNotFoundError:
+                    pass
+            else:
+                tmp = d / f".{name}.gmia-{run_id}.restore"
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
+                ctx.fs.write_new_file(tmp, b, LIVE_MODE, exact_mode=True)
+                os.replace(tmp, tgt)
+            ctx.fs.fsync_dir(d)
+        nb, ng = c_pair(ctx, page)
+        return nb == body and ng == gz and c_modes_ok(ctx, page)
+    except Exception:  # noqa: BLE001 — 恢复里任何异常都只是「恢复失败」
+        return False
+
+
+def cleanup_backups(sd: Path, keep: int = KEEP_BACKUPS) -> None:
+    ds = sorted(p for p in (sd / "backup").iterdir() if p.is_dir())
+    for p in ds[:-keep] if keep else ds:
+        _rmtree_quiet(p)
+
+
+def publish(ctx: Ctx, run: Run, *, page: str, body: bytes, source_sha: str | None, note: str | None,
+            wait_s: float) -> int:
+    # 1 身份与参数（模式、自检已在 live_gate.mode_from_env/load 做完）
+    _check_target(ctx, page)
+    if not isinstance(body, (bytes, bytearray)) or len(body) > MAX_SRC:
+        raise RefuseError(f"正文须为 ≤{MAX_SRC} 字节的 bytes")
+    body = bytes(body)
+    if source_sha is not None and not SHA_RE.fullmatch(source_sha):
+        raise RefuseError("source_sha 须为 40 位小写 SHA 或 None")
+    try:
+        check_note(note)
+    except ValueError as e:
+        raise RefuseError(str(e)) from e
+    gz = gzip.compress(body, compresslevel=9, mtime=0)
+    now = ctx.fs.utc_now()
+    run.run_id = rid = new_run_id(now)
+    early_state_dir(ctx, run, page)
+    # 2 拿 GMIA 锁
+    fd = take_lock(ctx, wait_s)
+    try:
+        write_holder(ctx, rid, f"publish {page}")
+        ctx.point("after_lock")
+        # 3、4：C 写入闸门＋状态（同一次持锁内，与第 10～12 步一起）
+        reg = live_gate.gate(ctx.L, page)
+        sd = sd_of(ctx, page)
+        verify_state_dir(ctx, sd)
+        run.sd = sd
+        if (sd / "runs" / f"{rid}.json").exists():
+            raise NotWrittenError(f"运行 ID {rid} 已存在")
+        try:
+            if (sd / "STOP").exists():
+                raise PendingError("有 STOP（交给 --resolve-live）")
+            orphans: list[Path] = []
+            for p in nonterminal_logs(ctx, sd):
+                if p.name.startswith("."):
+                    oid = p.name[1:-len(".tmp")]
+                    if RUN_RE.fullmatch(oid) and not os.path.lexists(sd / "runs" / f"{oid}.json"):
+                        orphans.append(p)
+                        continue
+                    raise PendingError(f"临时件 {p.name} 无法判定（交给 --resolve-live）")
+                if not try_auto_close(ctx, sd, page, p):
+                    raise PendingError(f"有非终态运行日志 {p.name}（交给 --resolve-live）")
+            res = nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
+            if res:
+                raise PendingError(f"有未完成的处置 {[p.name for p in res]}")
+            recs = read_records(ctx, sd)
+        except OSError as e:
+            raise RefuseError(f"状态目录读不出：{e}") from e
+        if not recs:
+            raise RefuseError("本页还没有任何记录：先 --baseline-live（L-25）")
+        why = ctx.ls.record_line_problem(recs[-1], page)
+        if why:
+            try_stop(ctx, sd, f"{rid}: {why}")
+            raise PendingError(f"{why}（已尽量写 STOP，交给 --resolve-live --mismatch）")
+        last = recs[-1]
+        # 5 C 现状
+        old_b, old_g = c_pair(ctx, page)
+        want = (None, None) if last["result"] == "absent" else (last.get("html_sha256"), last.get("gz_sha256"))
+        if orphans and pair_matches(ctx, old_b, old_g, *want):
+            try:
+                clear_orphan_intents(ctx, sd, page, run, "C＝最近记录")
+            except OSError as e:
+                raise NotWrittenError(f"孤立的意图临时件删不掉：{e}") from e
+        if not pair_matches(ctx, old_b, old_g, *want):
+            try_stop(ctx, sd, f"{rid}: C 与最近记录（{last.get('run_id') or last.get('resolve_id')}）不符")
+            raise PendingError("C 与最近记录不符（已尽量写 STOP，交给 --resolve-live --mismatch）")
+        # 6 空间
+        need = 2 * GIB + 4 * len(body)
+        ctx.point("space")
+        if not (_space_ok(Path(ctx.roots.deploy), need) and _space_ok(sd, need)):
+            raise NotWrittenError(f"空间或 inode 不足（要 {need} 字节、{MIN_INODES} inode）")
+        # 7 成对备份；8 临时件
+        bdir = make_backup(ctx, sd, rid, page, old_b, old_g)
+        tb, tg = write_c_temps(ctx, page, rid, body, gz)
+        # 9 意图日志
+        log = {"v": 1, "run_id": rid, "page": page, "phase": "intent", "phase_at": ctx.fs.iso(now),
+               "started_utc": ctx.fs.iso(now), "registry_commit": reg.commit, "source_repo": OWNER,
+               "source_sha": source_sha, "tool_release": ctx.release, "backup_dir": str(bdir),
+               "old": {"html": want[0], "gz": want[1]},
+               "new": {"html": ctx.fs.sha256_bytes(body), "gz": ctx.fs.sha256_bytes(gz)},
+               "tmp": [str(tb), str(tg)]}
+        tmp_log = sd / "runs" / f".{rid}.tmp"
+        final_log = sd / "runs" / f"{rid}.json"
+        try:
+            ctx.point("intent_write")
+            ctx.fs.write_new_file(tmp_log, ctx.fs.dumps(log))
+        except OSError as e:
+            for p in (tmp_log, tb, tg):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+            raise NotWrittenError(f"意图日志没写成：{e}") from e
+        ctx.point("before_intent_rename")
+        run.after_intent = True          # rename 调用之前就进入「不确定」；两项证明都成立才降回 5
+        try:
+            ctx.point("intent_rename")
+            os.replace(tmp_log, final_log)
+            ctx.point("after_intent_rename")
+            ctx.fs.fsync_dir(sd / "runs")
+            if read_log(ctx, final_log) != log:
+                raise OSError("意图日志重读不符")
+        except Exception as e:  # noqa: BLE001
+            try:
+                ctx.point("intent_lstat")
+                os.lstat(final_log)
+                exists = True
+            except FileNotFoundError:
+                exists = False
+            except OSError:
+                exists = True
+            try:
+                nb, ng = c_pair(ctx, page)
+                c_same = pair_matches(ctx, nb, ng, *want)
+            except Exception:  # noqa: BLE001
+                c_same = False
+            if not exists and c_same:
+                for p in (tb, tg, tmp_log):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                run.after_intent = False
+                raise NotWrittenError(f"意图日志 rename 失败，已确认未生效、C 没动：{e}") from e
+            raise PendingError(f"意图日志状态不明（{e}），保留现场") from e
+        ctx.point("after_intent")
+        # 10、11 换入（先 .gz 后原件）；12 读回
+        d = Path(ctx.roots.deploy)
+        failed = None
+        try:
+            ctx.point("gz_replace")
+            os.replace(tg, d / (page + ".gz"))
+            ctx.fs.fsync_dir(d)
+            ctx.point("after_gz_replace")
+            _best_effort_phase(ctx, sd, log, "gz_replaced")
+            ctx.point("html_replace")
+            os.replace(tb, d / page)
+            ctx.fs.fsync_dir(d)
+            ctx.point("after_html_replace")
+            _best_effort_phase(ctx, sd, log, "html_replaced")
+            ctx.point("readback")
+            nb, ng = c_pair(ctx, page)
+            if not pair_matches(ctx, nb, ng, log["new"]["html"], log["new"]["gz"]):
+                raise OSError("读回不符")
+            if not c_modes_ok(ctx, page):
+                raise OSError(f"读回权限不是 {LIVE_MODE:o}")
+        except Exception as e:  # noqa: BLE001
+            failed = e
+        if failed is not None:
+            ok = restore_same_run(ctx, page, rid, old_b, old_g)
+            _best_effort_phase(ctx, sd, log, "restored_same_run" if ok else "restore_failed")
+            try_stop(ctx, sd, f"{rid}: 换入或读回失败（{failed}），同次恢复{'成功' if ok else '失败'}")
+            raise PendingError(f"换入或读回失败，同次恢复{'成功' if ok else '失败'}（日志保持非终态，交给 --resolve-live）")
+        # 13 归档（结果记下，不影响退出码）
+        try:
+            ctx.point("archive")
+            arch = ctx.arch.archive_page(sd, run_id=rid, resolve_id=None, ts_utc=now, gz_bytes=gz)
+            arch["prune"] = ctx.arch.prune_page(sd, today_bjt=ctx.fs.utc_now().astimezone(BJT).strftime("%Y-%m-%d"))
+        except Exception as e:  # noqa: BLE001
+            arch = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        # 14 记录
+        rec = make_record(ctx, run_id=rid, resolve_id=None, page=page, reg_commit=reg.commit, source_sha=source_sha,
+                          body=body, gz=gz, backup_dir=str(bdir), result="done", archive_res=arch, now=now,
+                          with_source=True, note=note)
+        ctx.point("before_record")
+        try:
+            append_record(ctx, sd, rec)
+        except Exception as e:  # noqa: BLE001
+            _best_effort_phase(ctx, sd, log, "record_failed")
+            raise RecordError(f"页面已发布，记录没写成：{e}") from e
+        ctx.point("after_record")
+        try:
+            ctx.point("record_ok")
+            set_phase(ctx, sd, log, "record_ok")
+        except Exception as e:  # noqa: BLE001
+            _best_effort_phase(ctx, sd, log, "record_failed")
+            raise RecordError(f"记录已写，record_ok 没写成：{e}") from e
+        ctx.point("before_done")
+        run.info = {"html_sha256": rec["html_sha256"], "gz_sha256": rec["gz_sha256"]}
+        # 15 终态与清理
+        try:
+            ctx.point("done_phase")
+            set_phase(ctx, sd, dict(log, phase="record_ok"), "done")
+        except Exception as e:  # noqa: BLE001
+            msg = f"已发布，日志待结案（{e}）；下次运行第 4 步自动结案"
+            print(f"WARN: {msg}", file=sys.stderr)
+            run.warn.append(msg)
+            return 0
+        try:
+            cleanup_backups(sd)
+        except OSError as e:
+            run.warn.append(f"清理旧备份失败：{e}")
+        return 0
+    finally:
+        os.close(fd)
+
+
+# ================================================================ baseline（§2.7、§5.2）
+
+def save_baseline_bytes(ctx: Ctx, sd: Path, rid: str, page: str, body: bytes | None, gz: bytes | None) -> str:
+    hd = sd / "handover" / rid
+    try:
+        ctx.point("baseline_bytes")
+        ctx.fs.ensure_dir_chain(sd, hd / "C")
+        lines = []
+        for name, b in ((page, body), (page + ".gz", gz)):
+            if b is None:
+                lines.append(f"absent  C/{name}")
+                continue
+            ctx.fs.write_new_file(hd / "C" / name, b)
+            if ctx.fs.read_regular(hd / "C" / name, len(b) + 1) != b:
+                raise OSError(f"C/{name} 重读不符")
+            lines.append(f"{ctx.fs.sha256_bytes(b)}  C/{name}")
+        data = ("\n".join(lines) + "\n").encode("ascii")
+        ctx.fs.write_new_file(hd / "SHA256SUMS", data)
+        for dd in (hd / "C", hd, hd.parent):
+            ctx.fs.fsync_dir(dd)
+        if ctx.fs.read_regular(hd / "SHA256SUMS", len(data) + 1) != data:
+            raise OSError("SHA256SUMS 重读不符")
+    except OSError as e:
+        raise NotWrittenError(f"底稿字节没存成（{hd}）：{e}") from e
+    return str(hd)
+
+
+def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str | None, wait_s: float) -> int:
+    """取底稿：把 C 当前成对的状态记成一行 baseline（或 absent）。不写 C。票下允许；没有票须 --consent。"""
+    _check_target(ctx, page)
+    now = ctx.fs.utc_now()
+    run.run_id = rid = new_run_id(now)
+    early_state_dir(ctx, run, page)
+    fd = take_lock(ctx, wait_s)
+    try:
+        write_holder(ctx, rid, f"baseline {page}")
+        reg = live_gate.gate(ctx.L, page, for_baseline=True)
+        tks = live_gate.nonterminal_tickets(ctx.L, page)
+        if not tks and not (consent or "").strip():
+            raise RefuseError("没有交接票时 --baseline-live 须当次同意（--consent <说明>）")
+        try:
+            sd = ensure_state_dir(ctx, page)
+        except OSError as e:
+            raise RefuseError(f"状态目录建不了：{e}") from e
+        run.sd = sd
+        if (sd / "STOP").exists():
+            raise PendingError("有 STOP，--baseline-live 拒绝")
+        bad = nonterminal_logs(ctx, sd) + nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
+        if bad:
+            raise PendingError(f"有非终态日志 {[x.name for x in bad]}，--baseline-live 拒绝")
+        read_records(ctx, sd)
+        body, gz = c_pair(ctx, page)
+        if body is None and gz is None:
+            if not allow_absent:
+                raise PendingError("C 上两个文件都不存在：确认是预期空再加 --allow-absent")
+            result = "absent"
+        else:
+            try:
+                ok = body is not None and gz is not None and gzip.decompress(gz) == body
+            except Exception:  # noqa: BLE001
+                ok = False
+            if not ok:
+                raise PendingError("C 上两个文件不成对（交给 --resolve-live --mismatch）")
+            result = "baseline"
+        rec = make_record(ctx, run_id=rid, resolve_id=None, page=page, reg_commit=reg.commit, source_sha=None,
+                          body=body, gz=gz, backup_dir=None, result=result, archive_res=None, now=now,
+                          with_source=False)
+        rec["note"] = ("ticket " + ",".join(t["tid"] for t in tks)) if tks else f"consent: {consent}"
+        rec["baseline_dir"] = save_baseline_bytes(ctx, sd, rid, page, body, gz)
+        try:
+            append_record(ctx, sd, rec)
+        except Exception as e:  # noqa: BLE001
+            raise RecordError(f"底稿记录没写成：{e}") from e
+        run.info = {"html_sha256": rec["html_sha256"], "gz_sha256": rec["gz_sha256"], "result": result}
+        return 0
+    finally:
+        os.close(fd)
+
+
+# ================================================================ resolve（§2.5）
+
+def _backup_identity(ctx: Ctx, sd: Path, backup_id: str | None) -> str:
+    if not backup_id:
+        return "-"
+    if "/" in backup_id or backup_id.startswith("."):
+        raise RefuseError(f"--backup 不合法：{backup_id!r}")
+    try:
+        return f"{backup_id}:{ctx.fs.sha256_bytes(ctx.fs.read_regular(sd / 'backup' / backup_id / 'SHA256SUMS'))}"
+    except OSError as e:
+        raise RefuseError(f"备份 {backup_id} 读不出：{e}") from e
+
+
+def _resolve_ticket_check(ctx: Ctx, page: str, tid: str | None, action: str, ident: str) -> None:
+    tks = live_gate.nonterminal_tickets(ctx.L, page)
+    if not tks:
+        if tid:
+            raise RefuseError(f"--ticket {tid} 不覆盖本页或已是终态")
+        return
+    if not tid or [t["tid"] for t in tks] != [tid]:
+        raise RefuseError(f"{page} 有非终态交接票 {[t['tid'] for t in tks]}：--resolve-live 一律拒绝"
+                          f"（回退票获批处置须带 --ticket）")
+    t = tks[0]
+    if t["kind"] != "rollback" or t["stage"] != "preserved":
+        raise RefuseError(f"票 {tid} 是 {t['kind']}/{t['stage']}：只有回退票 preserved 阶段允许获批处置")
+    if t.get("disposal_closed"):
+        raise RefuseError(f"票 {tid} 已写处置关闭，之后的 --resolve-live 一律拒绝")
+    want = {"page": page, "action": action, "backup": ident}
+    if want not in (t.get("approved_resolves") or []):
+        raise RefuseError(f"这次处置 {want} 不在票 {tid} 的获批清单里")
+
+
+def _records_tail(ctx: Ctx, sd: Path) -> tuple[bytes, int]:
+    b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+    cut = b.rfind(b"\n") + 1
+    return b[cut:], cut
+
+
+def _parse_complete_lines(ctx: Ctx, sd: Path) -> list:
+    b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+    b = b[: b.rfind(b"\n") + 1]
+    out = []
+    for ln in b.split(b"\n")[:-1] if b else []:
+        try:
+            out.append(ctx.fs.loads(ln))
+        except Exception as e:  # noqa: BLE001
+            raise PendingError(f"记录中间有解析不了的行：{e}") from e
+    return out
+
+
+def _bound_run_log(ctx: Ctx, sd: Path, page: str, run_arg: str) -> dict:
+    rp = sd / "runs" / f"{run_arg}.json"
+    try:
+        ctx.roots.verify_path(rp)
+        orig = read_log(ctx, rp)
+    except Exception as e:  # noqa: BLE001
+        raise RefuseError(f"运行日志 {run_arg} 读不出：{e}") from e
+    if not isinstance(orig, dict):
+        raise RefuseError(f"运行日志 {rp.name} 不是 JSON 对象")
+    if orig.get("page") != page or orig.get("run_id") != run_arg:
+        raise RefuseError(f"运行日志 {rp.name} 不属于本页本次运行（page={orig.get('page')!r}，"
+                          f"run_id={orig.get('run_id')!r}）")
+    return orig
+
+
+def _read_backup_paired(ctx: Ctx, sd: Path, backup_id: str, page: str, err: type) -> tuple:
+    try:
+        b, g, _sums = read_backup(ctx, sd / "backup" / backup_id, page)
+    except OSError as e:
+        raise err(f"备份 {backup_id} 不可用：{e}") from e
+    if b is None and g is None:
+        return b, g
+    try:
+        ok = b is not None and g is not None and gzip.decompress(g) == b
+    except Exception:  # noqa: BLE001
+        ok = False
+    if not ok:
+        raise err(f"备份 {backup_id} 两件不成对（只有一件，或解压后与原件不符）")
+    return b, g
+
+
+def _check_action_pre(ctx: Ctx, sd: Path, page: str, action: str, backup_id: str | None) -> None:
+    body, gz = c_pair(ctx, page)
+    if action == "restore":
+        _read_backup_paired(ctx, sd, backup_id, page, RefuseError)
+    elif action == "accept":
+        if body is None or not pair_matches(ctx, body, gz, ctx.fs.sha256_bytes(body),
+                                            None if gz is None else ctx.fs.sha256_bytes(gz)):
+            raise RefuseError("accept 要求 C 上两个文件成对一致")
+    elif body is not None or gz is not None:
+        raise RefuseError("accept-absent 要求 C 上两个文件都不存在")
+
+
+def _check_action_post(ctx: Ctx, page: str, action: str) -> None:
+    body, gz = c_pair(ctx, page)
+    if action == "accept":
+        try:
+            ok = body is not None and gz is not None and gzip.decompress(gz) == body
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            raise PendingError("accept：C 已不成对")
+    if action == "accept-absent" and (body is not None or gz is not None):
+        raise PendingError("accept-absent：C 上又出现了文件")
+
+
+def _record_mismatch(ctx: Ctx, rec: object, *, run_arg: str | None, backup_id: str | None, action: str, exp: dict,
+                     body: bytes | None, page: str, rid: str) -> list[str]:
+    """acted 时持久化的预期记录须与本次处置参数、动作后确认的 C 字节一致（同 livepub._record_mismatch）。"""
+    if not isinstance(rec, dict):
+        return ["record"]
+    bad = []
+    keys = set(rec)
+    if keys != RECORD_KEYS:
+        bad += [f"缺键 {k}" for k in sorted(RECORD_KEYS - keys)] + [f"多键 {k}" for k in sorted(keys - RECORD_KEYS)]
+    if type(rec.get("v")) is not int or rec.get("v") != 1:
+        bad.append("v")
+    absent = exp.get("html") is None and exp.get("gz") is None
+    want_result = "absent" if absent else {"restore": "restored", "accept": "accepted"}.get(action)
+    checks = {"run_id": run_arg, "backup_dir": backup_id, "result": want_result,
+              "html_sha256": exp.get("html"), "gz_sha256": exp.get("gz"),
+              "input_digest": None if body is None else ctx.fs.sha256_bytes(body),
+              "bytes": None if body is None else len(body), "page": page, "resolve_id": rid}
+    bad += [k for k, v in checks.items() if k not in rec or rec.get(k) != v or type(rec.get(k)) is not type(v)]
+    return bad
+
+
+def _canon(obj: object) -> str:
+    return json.dumps(obj, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+
+
+def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: bool, action: str,
+            backup_id: str | None, ticket_id: str | None, consent: str | None, wait_s: float) -> int:
+    _check_target(ctx, page)
+    if bool(run_arg) == bool(mismatch):
+        raise RefuseError("--run 与 --mismatch 二选一")
+    if run_arg and not RUN_RE.fullmatch(run_arg):
+        raise RefuseError(f"--run 格式不对：{run_arg!r}")
+    if action not in ("restore", "accept", "accept-absent"):
+        raise RefuseError(f"--action 不对：{action!r}")
+    if (action == "restore") != bool(backup_id):
+        raise RefuseError("restore 必须带 --backup；accept/accept-absent 不带")
+    if not ticket_id and not (consent or "").strip():
+        raise RefuseError("--resolve-live 须当次同意（--consent <说明>）或回退票获批（--ticket）")
+    now = ctx.fs.utc_now()
+    early_state_dir(ctx, run, page)
+    fd = take_lock(ctx, wait_s)
+    try:
+        sd = sd_of(ctx, page)
+        verify_state_dir(ctx, sd)
+        run.sd = sd
+        pend0 = nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
+        rid = "R" + new_run_id(now)
+        if len(pend0) == 1:
+            try:
+                got = read_log(ctx, pend0[0]).get("rid")
+                if isinstance(got, str) and got:
+                    rid = got
+            except Exception:  # noqa: BLE001
+                pass
+        run.run_id = rid
+        write_holder(ctx, rid, f"resolve {page}")
+        ident = _backup_identity(ctx, sd, backup_id)
+        live_gate.gate(ctx.L, page, allow_ticket=ticket_id)
+        _resolve_ticket_check(ctx, page, ticket_id, action, ident)
+        pend = nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
+        if len(pend) > 1:
+            raise PendingError(f"有多个未完成的处置 {[x.name for x in pend]}：人工处理")
+        if pend:
+            log = read_log(ctx, pend[0])
+            if (log.get("action"), log.get("backup"), log.get("mode"), log.get("run_id")) != \
+                    (action, ident, "mismatch" if mismatch else "run", run_arg):
+                raise RefuseError(f"有未完成的处置 {log.get('rid')}：须用同样的动作、目标、备份续跑")
+            if log["rid"] != rid:
+                raise PendingError(f"未完成处置的 RID {log['rid']} 与持锁时认定的 {rid} 不符：停")
+            if run_arg:
+                try:
+                    _bound_run_log(ctx, sd, page, run_arg)
+                except RefuseError as e:
+                    raise PendingError(f"处置 {rid}：原运行日志不再可用（{e}）：停，保留现场") from e
+        else:
+            old_b, old_g = c_pair(ctx, page)
+            tail, _cut = _records_tail(ctx, sd)
+            evidence: dict = {"c_now": {"html": None if old_b is None else ctx.fs.sha256_bytes(old_b),
+                                        "gz": None if old_g is None else ctx.fs.sha256_bytes(old_g)}}
+            if mismatch:
+                recs_all = _parse_complete_lines(ctx, sd)
+                bad_last = ctx.ls.record_line_problem(recs_all[-1], page) if recs_all else None
+                recs_ok = [r for r in recs_all if _is_ok_record(r)]
+                last = recs_ok[-1] if recs_ok else None
+                want = (None, None) if (last is None or last["result"] == "absent") else \
+                    (last.get("html_sha256"), last.get("gz_sha256"))
+                if bad_last is None and last is not None and pair_matches(ctx, old_b, old_g, *want):
+                    raise RefuseError("现场重做第 5 步比对：C 与最近记录一致，没有不符可处置")
+                evidence["last_record"] = None if last is None else (last.get("run_id") or last.get("resolve_id"))
+                if bad_last:
+                    evidence["bad_last_record"] = bad_last
+            else:
+                orig = _bound_run_log(ctx, sd, page, run_arg)
+                if ctx.ls.phase_of(orig) in DONE_PHASES:
+                    raise RefuseError(f"运行 {run_arg} 已结案（{orig.get('phase')}）")
+            _check_action_pre(ctx, sd, page, action, backup_id)
+            log = {"v": 1, "rid": rid, "page": page, "mode": "mismatch" if mismatch else "run",
+                   "run_id": run_arg, "action": action, "backup": ident, "ticket": ticket_id,
+                   "consent": consent, "evidence": evidence, "tail_copy_hex": tail.hex(),
+                   "phase": "intent", "phase_at": ctx.fs.iso(now), "started_utc": ctx.fs.iso(now)}
+            # 1 持久化处置意图
+            try:
+                ctx.point("resolve_intent")
+                ctx.fs.atomic_write_json(sd / "resolve" / f"{rid}.json", log)
+            except OSError as e:
+                raise NotWrittenError(f"处置意图没写成：{e}") from e
+        run.run_id = rid
+        ctx.point("resolve_after_intent")
+        rpath = sd / "resolve" / f"{rid}.json"
+
+        def phase(ph: str, **extra) -> None:
+            nonlocal log
+            log = dict(log, phase=ph, phase_at=ctx.fs.iso(ctx.fs.utc_now()), **extra)
+            ctx.fs.atomic_write_json(rpath, log)
+        try:
+            # 2 截掉记录尾部残行
+            tail, cut = _records_tail(ctx, sd)
+            if tail:
+                os.truncate(sd / "records.jsonl", cut)
+                fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    os.fsync(fdr)
+                finally:
+                    os.close(fdr)
+            ctx.point("resolve_after_truncate")
+            # 3 过闸门（同一次持锁内再核一次），然后执行动作
+            live_gate.gate(ctx.L, page, allow_ticket=ticket_id)
+            _resolve_ticket_check(ctx, page, ticket_id, action, ident)
+            if log["phase"] in ("intent", "truncated"):
+                phase("truncated")
+                if action == "restore":
+                    b, g = _read_backup_paired(ctx, sd, backup_id, page, PendingError)
+                    if not restore_same_run(ctx, page, rid, b, g):
+                        raise PendingError("恢复写入或读回失败（处置日志保留，重跑续上）")
+                _check_action_post(ctx, page, action)
+                ab, ag = c_pair(ctx, page)
+                res0 = {"restore": "restored", "accept": "accepted", "accept-absent": "absent"}[action]
+                if action == "restore" and ab is None and ag is None:
+                    res0 = "absent"
+                reg0 = ctx.ls.live_registry(ctx.roots)
+                rec0 = make_record(ctx, run_id=run_arg, resolve_id=rid, page=page, reg_commit=reg0.commit,
+                                   source_sha=None, body=ab, gz=ag, backup_dir=backup_id, result=res0,
+                                   archive_res=None, now=ctx.fs.utc_now(), with_source=False)
+                phase("acted", expected={"html": None if ab is None else ctx.fs.sha256_bytes(ab),
+                                         "gz": None if ag is None else ctx.fs.sha256_bytes(ag)}, record=rec0)
+            ctx.point("resolve_after_act")
+            # 4 追加一行记录（以 RID 去重）
+            body, gz = c_pair(ctx, page)
+            exp = log.get("expected")
+            if not isinstance(exp, dict) or not pair_matches(ctx, body, gz, exp.get("html"), exp.get("gz")):
+                raise PendingError(f"处置 {rid}：C 不等于动作后确认的结果 {exp}（或不成对）：停，保留现场")
+            want_rec = log.get("record")
+            if not isinstance(want_rec, dict) or want_rec.get("resolve_id") != rid or want_rec.get("page") != page:
+                raise PendingError(f"处置 {rid} 的日志里没有可用的预期记录：停，保留现场")
+            bad = _record_mismatch(ctx, want_rec, run_arg=run_arg, backup_id=backup_id, action=action, exp=exp,
+                                   body=body, page=page, rid=rid)
+            if bad:
+                raise PendingError(f"处置 {rid} 的预期记录与已确认的结果不符（{bad}）：停，保留现场")
+            result = want_rec.get("result")
+            existing = [r for r in _parse_complete_lines(ctx, sd) if _field(r, "resolve_id") == rid]
+            if existing:
+                r = existing[-1]
+                if len(existing) != 1 or ctx.ls.record_line_problem(r, page) \
+                        or _record_mismatch(ctx, r, run_arg=run_arg, backup_id=backup_id, action=action, exp=exp,
+                                            body=body, page=page, rid=rid) \
+                        or _canon(r) != _canon(want_rec):
+                    raise PendingError(f"同一 RID {rid} 的记录行与现场对不上：停，保留现场")
+                fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
+                try:
+                    os.fsync(fdr)
+                finally:
+                    os.close(fdr)
+            else:
+                try:
+                    append_record(ctx, sd, want_rec)
+                except Exception as e:  # noqa: BLE001
+                    raise RecordError(f"处置记录没写成：{e}") from e
+            phase("recorded")
+            ctx.point("resolve_after_record")
+            clear_orphan_intents(ctx, sd, page, run, "处置后 C＝本次记录")
+            # 5 补写归档：时刻用原运行的 started_utc（--run）或本 RID 的 started_utc（--mismatch）
+            arch = None
+            if gz is not None:
+                try:
+                    if run_arg:
+                        ts = ctx.fs.parse_iso(_bound_run_log(ctx, sd, page, run_arg)["started_utc"])
+                    else:
+                        ts = ctx.fs.parse_iso(log["started_utc"])
+                    arch = ctx.arch.archive_page(sd, run_id=run_arg, resolve_id=rid, ts_utc=ts,
+                                                 gz_bytes=gz, is_resolve=True)
+                except Exception as e:  # noqa: BLE001
+                    arch = {"ok": False, "action": "skipped", "warn": [f"补写归档失败：{type(e).__name__}: {e}"]}
+                run.warn += [f"补写归档：{x}" for x in arch.get("warn", [])]
+            mark_resolved = None
+            if run_arg:
+                try:
+                    o = _bound_run_log(ctx, sd, page, run_arg)
+                except RefuseError as e:
+                    raise PendingError(f"处置 {rid}：原运行日志不再可用（{e}）：停，保留现场") from e
+                if ctx.ls.phase_of(o) not in DONE_PHASES:
+                    mark_resolved = o
+            # 6 删除 STOP
+            try:
+                os.unlink(sd / "STOP")
+            except FileNotFoundError:
+                pass
+            ctx.fs.fsync_dir(sd)
+            ctx.point("resolve_after_stop")
+            # 7 原运行日志标 resolved，处置日志标 done
+            if mark_resolved is not None:
+                set_phase(ctx, sd, mark_resolved, "resolved")
+            phase("done", archive=arch)
+        except LiveError:
+            raise
+        except OSError as e:
+            raise PendingError(f"处置中途失败（{e}）：处置日志保留，重跑续上") from e
+        run.info = {"resolve_id": rid, "result": result}
+        return 0
+    finally:
+        os.close(fd)
+
+
+# ================================================================ clear-orphans（对应 livepub clear-orphans，r3 R3-4）
+
+def clear_orphans(ctx: Ctx, run: Run, *, page: str, ticket_id: str | None, consent: str | None,
+                  wait_s: float) -> int:
+    _check_target(ctx, page)
+    if not ticket_id and not (consent or "").strip():
+        raise RefuseError("--clear-orphans-live 须当次同意（--consent <说明>）或回退票（--ticket）")
+    fd = take_lock(ctx, wait_s)
+    try:
+        sd = sd_of(ctx, page)
+        verify_state_dir(ctx, sd)
+        write_holder(ctx, "O" + new_run_id(ctx.fs.utc_now()), f"clear-orphans {page}")
+        live_gate.gate(ctx.L, page, allow_ticket=ticket_id)
+        if ticket_id:
+            t = [x for x in live_gate.nonterminal_tickets(ctx.L, page) if x["tid"] == ticket_id]
+            if not t or t[0]["kind"] != "rollback" or t[0]["stage"] != "preserved" or t[0].get("disposal_closed"):
+                raise RefuseError(f"票 {ticket_id} 不是本页 preserved 阶段、未写处置关闭的回退票")
+        if (sd / "STOP").exists():
+            raise RefuseError("有 STOP：C 与记录不符的现场交给 --resolve-live")
+        orph = orphan_intents(sd)
+        names = {f.name for _oid, f in orph}
+        other = [x.name for x in nonterminal_logs(ctx, sd) if x.name not in names]
+        res = nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
+        if other or res:
+            raise RefuseError(f"还有别的未结案运行 {other} 或处置 {[x.name for x in res]}：交给 --resolve-live")
+        try:
+            recs = read_records(ctx, sd)
+        except PendingError as e:
+            raise RefuseError(f"记录不完整（{e}）：交给 --resolve-live") from e
+        if not recs:
+            raise RefuseError("本页还没有任何记录")
+        last = recs[-1]
+        why = ctx.ls.record_line_problem(last, page)
+        if why:
+            raise RefuseError(f"{why}：不能据它判定孤立件，交给 --resolve-live")
+        want = (None, None) if last["result"] == "absent" else (last["html_sha256"], last["gz_sha256"])
+        old_b, old_g = c_pair(ctx, page)
+        if not pair_matches(ctx, old_b, old_g, *want):
+            raise RefuseError("C 与最近记录不符：不是单纯的孤立意图件，走 --resolve-live --mismatch")
+        try:
+            gone = clear_orphan_intents(ctx, sd, page, run, "clear-orphans：C＝最近记录")
+        except OSError as e:
+            raise NotWrittenError(f"孤立的意图临时件删不掉：{e}") from e
+        run.info = {"cleared": gone}
+        return 0
+    finally:
+        os.close(fd)
+
+
+# ================================================================ 入口共用
+
+def source_identity(repo: Path, runner: Callable | None = None) -> tuple[str | None, str | None]:
+    """生成开始时取一次 GMIA 检出的 (source_sha, note)（P1c 补丁 1、4）。HEAD 取不到或不是 40 位小写十六进制 →
+    (None, "source sha unavailable")；publish.py、config/sources.json 有未提交改动 → note 加
+    "source dirty: <文件>"；status 本身失败 → 也按取不到处理（不能担保来源）。从不因此拒发。"""
+    run = runner or (lambda argv: subprocess.run(argv, capture_output=True, timeout=20))
+    base = ["git", "--no-optional-locks", "-C", str(repo)]
+    try:
+        r = run(base + ["rev-parse", "HEAD"])
+        sha = r.stdout.decode("ascii", "replace").strip() if r.returncode == 0 else ""
+        if not SHA_RE.fullmatch(sha):
+            return None, NOTE_SHA_UNAVAILABLE
+        s = run(base + ["status", "--porcelain", "-z", "--", *SOURCE_FILES])
+        if s.returncode != 0:
+            return None, NOTE_SHA_UNAVAILABLE
+    except Exception:  # noqa: BLE001
+        return None, NOTE_SHA_UNAVAILABLE
+    dirty = set()
+    for ent in s.stdout.split(b"\0"):
+        if len(ent) > 3:
+            path = ent[3:].decode("utf-8", "replace")
+            if path in SOURCE_FILES:
+                dirty.add(path)
+    note = f"source dirty: {','.join(sorted(dirty))}" if dirty else None
+    return sha, note
+
+
+def _run_engine(fn: Callable, *, page: str, env: Mapping[str, str] | None, **kw) -> LiveResult:
+    """模式＋加载＋执行＋异常映射＋写 .exit＋一行摘要。异常类 → 码（§2.6）；未捕获：分界前 5、后 6。"""
+    run = Run()
+    ctx = None
+    rc = 6
+    try:
+        mode = live_gate.mode_from_env(env)
+        ctx = Ctx(live_gate.load(mode))
+        rc = fn(ctx, run, page=page, **kw)
+    except LiveError as e:
+        rc = e.code
+        print(f"{type(e).__name__.replace('Error', '').upper()}: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001
+        rc = 6 if run.after_intent else 5
+        print(f"UNEXPECTED: {type(e).__name__}: {e}", file=sys.stderr)
+    write_exit(ctx, run.sd, run.run_id, rc)
+    summary = {"rc": rc, "page": page, "run_id": run.run_id, "warn": run.warn, **run.info}
+    print("GMIA-LIVE " + json.dumps(summary, ensure_ascii=True, sort_keys=True))
+    return LiveResult(rc=rc, run_id=run.run_id, html_sha256=run.info.get("html_sha256"),
+                      gz_sha256=run.info.get("gz_sha256"), warn=list(run.warn), info=dict(run.info))
+
+
+def publish_page(page: str, body: bytes, *, wait_s: float, source_sha: str | None, note: str | None,
+                 env: Mapping[str, str] | None = None) -> LiveResult:
+    return _run_engine(publish, page=page, env=env, body=body, source_sha=source_sha, note=note, wait_s=wait_s)
+
+
+def baseline_page(page: str, *, allow_absent: bool, consent: str | None, wait_s: float,
+                  env: Mapping[str, str] | None = None) -> LiveResult:
+    return _run_engine(baseline, page=page, env=env, allow_absent=allow_absent, consent=consent, wait_s=wait_s)
+
+
+def resolve_page(page: str, *, run_arg: str | None, mismatch: bool, action: str, backup_id: str | None,
+                 ticket_id: str | None, consent: str | None, wait_s: float,
+                 env: Mapping[str, str] | None = None) -> LiveResult:
+    return _run_engine(resolve, page=page, env=env, run_arg=run_arg, mismatch=mismatch, action=action,
+                       backup_id=backup_id, ticket_id=ticket_id, consent=consent, wait_s=wait_s)
+
+
+def clear_orphans_page(page: str, *, ticket_id: str | None, consent: str | None, wait_s: float,
+                       env: Mapping[str, str] | None = None) -> LiveResult:
+    return _run_engine(clear_orphans, page=page, env=env, ticket_id=ticket_id, consent=consent, wait_s=wait_s)
+
+
+def add_admin_args(ap) -> None:
+    """--baseline-live / --resolve-live / --clear-orphans-live（互斥；带了就不生成页面、不跑预检）。"""
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--baseline-live", action="store_true", help="取底稿：把 C 当前成对状态记成一行 baseline")
+    g.add_argument("--resolve-live", action="store_true", help="处置非终态运行（--run ID）或不符（--mismatch）")
+    g.add_argument("--clear-orphans-live", action="store_true", help="结案孤立的意图临时件（C＝最近记录时）")
+    ap.add_argument("--allow-absent", action="store_true", help="--baseline-live：C 上两件都不存在时记 absent")
+    ap.add_argument("--consent", help="当次同意的说明（只记录）")
+    ap.add_argument("--run", dest="live_run", help="--resolve-live：非终态运行 ID")
+    ap.add_argument("--mismatch", action="store_true", help="--resolve-live：处置第 5 步发现的不符")
+    ap.add_argument("--action", dest="live_action", help="--resolve-live：restore|accept|accept-absent")
+    ap.add_argument("--backup", dest="live_backup", help="--resolve-live --action restore：备份 ID")
+    ap.add_argument("--ticket", dest="live_ticket", help="回退票 preserved 阶段的获批处置")
+
+
+def admin_requested(a) -> bool:
+    return bool(a.baseline_live or a.resolve_live or a.clear_orphans_live)
+
+
+def run_admin(a, page: str, wait_s: float, env: Mapping[str, str] | None = None) -> int:
+    """入口的三个管理命令；只看 page（由入口决定，不接受 --page）。返回退出码。"""
+    if a.baseline_live:
+        if a.live_run or a.mismatch or a.live_action or a.live_backup or a.live_ticket:
+            print("REFUSE: --baseline-live 只接受 --allow-absent、--consent", file=sys.stderr)
+            return 2
+        res = baseline_page(page, allow_absent=a.allow_absent, consent=a.consent, wait_s=wait_s, env=env)
+    elif a.resolve_live:
+        if a.allow_absent:
+            print("REFUSE: --resolve-live 不接受 --allow-absent", file=sys.stderr)
+            return 2
+        res = resolve_page(page, run_arg=a.live_run, mismatch=a.mismatch, action=a.live_action or "",
+                           backup_id=a.live_backup, ticket_id=a.live_ticket, consent=a.consent, wait_s=wait_s,
+                           env=env)
+    else:
+        if a.live_run or a.mismatch or a.live_action or a.live_backup or a.allow_absent:
+            print("REFUSE: --clear-orphans-live 只接受 --ticket 或 --consent", file=sys.stderr)
+            return 2
+        res = clear_orphans_page(page, ticket_id=a.live_ticket, consent=a.consent, wait_s=wait_s, env=env)
+    for w in res.warn:
+        print(f"WARN: {w}", file=sys.stderr)
+    return res.rc

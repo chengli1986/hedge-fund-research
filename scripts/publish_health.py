@@ -571,7 +571,11 @@ def main(argv: list[str] | None = None) -> int:
 
     page = render_html(health)
     out_dir = Path(args.out) if args.out else DEPLOY_DIR
-    publish.publish_live(out_dir / OUTPUT_NAME, page)   # 站点根外（--out 预览）照旧直写
+    res = publish.publish_live(out_dir / OUTPUT_NAME, page, page=OUTPUT_NAME, wait_s=20.0)
+    for w in res.warn:
+        print(f"WARN: {w}", file=sys.stderr)
+    if res.rc != 0:
+        return res.rc
     print(f"wrote {out_dir / OUTPUT_NAME}")
 
     if not args.out:
