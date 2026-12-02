@@ -2124,6 +2124,40 @@
           "label": "bad"
         }
       ]
+    },
+    "calamos-investments": {
+      "last_discovered_at": "2026-12-02T09:03:06.395796+08:00",
+      "discovered_by": "discover_candidate_entrypoints",
+      "entrypoints": [
+        {
+          "url": "https://www.calamos.com/insights/",
+          "final_score": 0.94,
+          "domain_score": 1.0,
+          "path_score": 1.0,
+          "structure_score": 1.0,
+          "gate_penalty": 0.3,
+          "active": true
+        },
+        {
+          "url": "https://www.calamos.com/institutional-login/institutional-report/",
+          "final_score": 0.79,
+          "domain_score": 1.0,
+          "path_score": 0.5,
+          "structure_score": 1.0,
+          "gate_penalty": 0.3,
+          "active": false
+        },
+        {
+          "url": "https://www.calamos.com/",
+          "final_score": 0.79,
+          "domain_score": 1.0,
+          "path_score": 0.5,
+          "structure_score": 1.0,
+          "gate_penalty": 0.3,
+          "active": false
+        }
+      ],
+      "rejected_pages": []
     }
   }
 }
