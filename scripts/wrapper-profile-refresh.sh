@@ -205,11 +205,31 @@ restore_profiles() {
     echo "[profile-refresh] RESTORE FAILED after $why; copy kept in $BACKUP_DIR"
     return 1
   fi
-  mkdir -p pending_profiles/rolled_back
+  # Drafts out of applied/ into rolled_back/ (Codex P2a r1 D2): each move is checked and read back, a
+  # same-named older draft is never overwritten (the new one gets a UTC suffix). Any failure: the
+  # config IS restored but the run is not a clean rollback -- SERIOUS with the real locations, return 1
+  # (no republish, BACKUP_DIR kept).
+  local moved_ok=1 src dest
+  if ! mkdir -p pending_profiles/rolled_back 2>/dev/null || [[ ! -d pending_profiles/rolled_back ]]; then
+    moved_ok=0
+  fi
+  local where=()
   for fid in ${APPLIED[@]+"${APPLIED[@]}"}; do
-    mv -f "pending_profiles/applied/$fid.refresh.json" pending_profiles/rolled_back/ 2>/dev/null
-    FLAGGED+=("$fid (rolled back: $why)")
+    src="pending_profiles/applied/$fid.refresh.json"
+    dest="pending_profiles/rolled_back/$fid.refresh.json"
+    [[ -e "$dest" ]] && dest="pending_profiles/rolled_back/$fid.refresh.$(date -u +%Y%m%dT%H%M%SZ).json"
+    if [[ $moved_ok -eq 1 && ! -e "$dest" ]] && mv "$src" "$dest" 2>/dev/null && [[ -f "$dest" && ! -e "$src" ]]; then
+      FLAGGED+=("$fid (rolled back: $why)")
+    else
+      moved_ok=0
+      where+=("$fid: draft still at $( [[ -e "$src" ]] && echo "$src" || echo "unknown (not at $src)" )")
+    fi
   done
+  if [[ $moved_ok -ne 1 ]]; then
+    SERIOUS+=("RESTORE FAILED after $why: publish.py/sources.json restored, but the drafts could not be moved to pending_profiles/rolled_back/ (${where[*]:-rolled_back/ unusable}); not republished, copy in $BACKUP_DIR")
+    echo "[profile-refresh] RESTORE FAILED after $why: drafts not moved (${where[*]:-rolled_back/ unusable}); copy kept in $BACKUP_DIR"
+    return 1
+  fi
   APPLIED=()
   echo "[profile-refresh] rolled back ($why): publish.py + sources.json restored"
   return 0

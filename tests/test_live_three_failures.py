@@ -128,7 +128,8 @@ def run_daily(tmp_path: Path, env: dict) -> tuple[int, str, bool, bool]:
     stage5 = tmp_path / "stage5-ran"
     diag = tmp_path / "diag-ran"
     (repo / "scripts" / "check_dashboard_html.py").write_text(f"open({str(stage5)!r}, 'w').write('x')\n")
-    stub = tmp_path / "livepub-status-stub.py"
+    stub = tmp_path / "lib" / "releases" / ("b" * 40) / "tools" / "livepub" / "livepub.py"
+    stub.parent.mkdir(parents=True)
     stub.write_text(f"import sys; open({str(diag)!r}, 'w').write(' '.join(sys.argv[1:]))\n")
     (repo / "livepub.pin").write_text(str(stub) + "\n")
     p = subprocess.run(["bash", str(REPO / "run_pipeline.sh")], capture_output=True, text=True,

@@ -90,7 +90,8 @@ def _run_diag(tmp_path, publish_rc, pin="ok", diag_rc=0):
     pin file; "unreadable" = pin file is a directory (cat fails).
     """
     diag_marker = tmp_path / "diag-ran"
-    diag = tmp_path / "livepub-stub.py"
+    diag = tmp_path / "lib" / "releases" / ("a" * 40) / "tools" / "livepub" / "livepub.py"   # pin 的版式（D5）
+    diag.parent.mkdir(parents=True)
     diag.write_text(
         "import sys\n"
         f"open({str(diag_marker)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
