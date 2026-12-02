@@ -33,6 +33,7 @@
 | 0 | 已发布（stderr 可能有 `WARN: 已发布，日志待结案`，下次运行自动结案） | 新版 | 照跑 Stage 5 | 0（输入陈旧时 1） | 提交 | 无 |
 | 2 | 拒绝：参数、身份、登记不是 direct_c、交接票未到终态、pin/自检、状态目录不合格 | 没动 | `Stage4:not-written`，跳过 Stage 5 | 2 | 不回滚、保留现场、SERIOUS | 看 stderr 的 `REFUSE:` 一行；交接期间属预期 |
 | 4 | 业务预检不过（只 publish.py，拿锁之前） | 没动 | `Stage4:precheck`，跳过 Stage 5 | — | 回滚配置并重发 | 同以前 |
+| 5（健康页生成失败） | 健康页取数或渲染出错，页面没写 | 没动 | — | 5 | — | 看 stderr 的 `ERROR: 健康页生成失败` |
 | 5 | 没写：锁超时、空间/inode 不足、备份或临时件失败、意图日志分界前 | 没动 | `Stage4:not-written`，跳过 Stage 5 | 5 | 不回滚、保留现场、SERIOUS | 授权内可重试一次 |
 | 6 | C 待处置：STOP、未结案运行/处置、记录尾部残行、C 与最近记录不符、意图日志之后或换入/读回失败 | 不确定，已停发 | `Stage4:pending`，不跑 Stage 5，改打 `livepub status --json` 诊断 | 6 | 不回滚、保留现场、SERIOUS | 第 4 节 |
 | 7 | 页面已发，记录没写成 | 新版 | `Stage4:record`，照跑 Stage 5 | 7 | 照提交、SERIOUS「页面已发，记录失败」 | 第 4 节（`--resolve-live --run <ID> --action accept`） |
@@ -50,7 +51,9 @@ python3 publish.py --resolve-live (--run <运行ID> | --mismatch) --action resto
 python3 publish.py --clear-orphans-live (--consent 说明 | --ticket <回退票TID>)
 ```
 
-- 有覆盖本页的非终态交接票时：`--baseline-live` 允许（不用 `--consent`）；`--resolve-live`、`--clear-orphans-live` 只有回退票 `preserved` 阶段、未写处置关闭、且（页、动作、备份身份）在票的获批清单里时，带 `--ticket` 才允许；其余一律 2。
+- 有覆盖本页的非终态交接票时：`--baseline-live` 在交接票下允许（不用 `--consent`）；在回退票下只允许「`preserved`、未写处置关闭、本页还没有任何记录、C 两件＝本票保全清单」的页（补原交接没做完的底稿）。`--resolve-live` 只有回退票 `preserved`、未写处置关闭、且（页、动作、备份身份）在票的获批清单里时，带 `--ticket` 才允许；`--clear-orphans-live` 带 `--ticket` 时只核回退票 `preserved`、未写处置关闭（同 livepub clear-orphans，不查获批清单），另要求没有 STOP、没有别的未结案运行或处置、C＝最近合格记录。其余一律 2。
+- 已有记录时 `--baseline-live` 要求 C＝最近合格记录，否则 6（漂移走 `--resolve-live --mismatch`，不能用底稿覆盖）；既有状态目录缺 `records.jsonl` → 2（不当作首次初始化）。
+- 记录文件尾部损坏（末尾残行，或末尾以换行结尾却解析不了的行）而 C 仍＝最后一条完整记录：`--resolve-live --mismatch --action accept` 可处置（先存被截字节、偏移与前缀摘要，续跑时核对一致才截）。
 - `--resolve-live` 中途被打断：用**完全相同**的参数再跑一次，从断点续上（不会重复记录）；参数不同 → 2。
 
 冷恢复四种情形（设计 §5.3）落到 GMIA 命令：

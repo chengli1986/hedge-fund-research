@@ -48,6 +48,15 @@ sys.exit(publish_health.main([]))
 '''
 
 
+def old_code_write(page: Path, html: str) -> None:
+    """P0 的写法（publish_html：正文 write_text，.gz 用 gzip.open 文本模式、mtime＝当前时刻）。新 publish_html 已拒绝写 C。"""
+    import time
+    page.write_text(html, encoding="utf-8")
+    time.sleep(1.1)
+    with gzip.open(str(page) + ".gz", "wt", encoding="utf-8") as f:
+        f.write(html)
+
+
 class Drill:
     def __init__(self, tmp: Path):
         self.w = World(tmp, registry="legacy")
@@ -65,7 +74,28 @@ class Drill:
         self.p0 = self.dep.commit({"publish.py": b"old\n"}, "P0")
         self.d = self.dep.commit({"publish.py": b"new\n"}, "D")
         self.dep.git("reset", "-q", "--hard", self.p0)
+        self.dep_bare = w.tr / "live" / "gmia-origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.dep_bare)], check=True)
+        self.dep.git("remote", "add", "origin", str(self.dep_bare))
+        self.dep.git("push", "-q", "origin", f"{self.p0}:refs/heads/main")
         self.cron(CRON_STOPPED)
+
+    def checks(self, *args: str) -> tuple[int, str]:
+        p = subprocess.run([sys.executable, str(REPO / "scripts" / "p2a_handover_checks.py"), *args], env=self.w.env,
+                           capture_output=True, text=True, timeout=120, cwd=self.w.tr)
+        return p.returncode, p.stdout + p.stderr
+
+    def make_tr(self, registry_only: bool = False) -> str:
+        """回退提交 T_r（手册 §5.2）：A 当前 HEAD 的直接子提交；两页登记改回 legacy；页面换成 C 此刻的字节。"""
+        from live_fx import registry_bytes
+        files = {"metadata/live-pages.json": registry_bytes()}
+        if not registry_only:
+            for p in PAGES:
+                files["pages/" + p] = (self.w.c / p).read_bytes()
+        cur = self.w.a.git("rev-parse", "HEAD")
+        t_r = self.w.a.commit(files, "T_r legacy")
+        self.w.a.git("reset", "-q", "--hard", cur)
+        return t_r
 
     # ---- 现场
     def cron(self, b: bytes) -> None:
@@ -162,25 +192,48 @@ def test_h1_full_handover_then_first_publish(dr):
     assert w.a.git("rev-parse", "HEAD") == dr.t                 # A 里没有新提交（GMIA 不写 A）
 
 
-def test_h2_interrupted_after_deployed_rollback_ticket(dr):
-    w, tk, roots = dr.w, dr.tk, dr.w.roots
+def _open_rollback(dr, tid, t_r):
+    tk, roots = dr.tk, dr.w.roots
+    return tk.open_ticket(roots, kind="rollback", pages=PAGES, h=dr.t, t=t_r, supersedes=tid, old_sha=dr.p0,
+                          deploy_repo=str(dr.dep.path), approved_ops=["start"],
+                          cron_stopped_sha256=dr.fs.sha256_bytes(CRON_STOPPED),
+                          cron_restore_sha256=dr.fs.sha256_bytes(CRON_RESTORE), quiesce_patterns=QUIESCE,
+                          evidence=["演练：回退"])["tid"]
+
+
+def _to_partial_baseline(dr) -> str:
     tid = dr.to_deployed()
     dr.land(tid, dr.h, dr.t)
-    tk.advance(roots, tid, "registry_landed")
+    dr.tk.advance(dr.w.roots, tid, "registry_landed")
     assert dr.admin("publish.py", "--baseline-live") == 0       # 只做完一页底稿就中断
+    return tid
+
+
+def test_b3_registry_only_tr_is_rejected_before_supersede(dr):
+    """Codex r1 B3：A 的冻结副本（… frozen）≠ C 原件（… old）时，只改登记的 T_r 必须在接替前被拦。"""
+    tid = _to_partial_baseline(dr)
+    t_r = dr.make_tr(registry_only=True)
+    r = _open_rollback(dr, tid, t_r)
+    dr.tk.drain(dr.w.roots, r, wait_s=5)
+    rc, out = dr.checks("check-tr", "--a", str(dr.w.roots.registry_repo), "--h", dr.t, "--t", t_r,
+                        "--pages", ",".join(PAGES))
+    assert rc == 1 and "字节不同" in out, out
+    assert dr.stage(tid) == "registry_landed"                  # 没接替：原票仍在，回退票还能撤
+
+
+def test_h2_interrupted_after_deployed_rollback_ticket(dr):
+    w, tk, roots = dr.w, dr.tk, dr.w.roots
+    tid = _to_partial_baseline(dr)
     with pytest.raises(tk.TicketError):
         tk.abort(roots, tid, evidence="x")                     # deployed 之后不能撤
-    # 回退：crontab 仍是停旧版；T_r＝从 A 当前 HEAD 把两页登记改回 legacy（页面字节未变，无需换）
-    from live_fx import registry_bytes
-    t_r = w.a.commit({"metadata/live-pages.json": registry_bytes()}, "T_r legacy")
-    w.a.git("reset", "-q", "--hard", dr.t)
-    r = tk.open_ticket(roots, kind="rollback", pages=PAGES, h=dr.t, t=t_r, supersedes=tid, old_sha=dr.p0,
-                       deploy_repo=str(dr.dep.path), approved_ops=["start"],
-                       cron_stopped_sha256=dr.fs.sha256_bytes(CRON_STOPPED),
-                       cron_restore_sha256=dr.fs.sha256_bytes(CRON_RESTORE), quiesce_patterns=QUIESCE,
-                       evidence=["演练：回退"])["tid"]
+    assert all(o["state"] == "done" for o in tk._read(roots, tid)["ops"])   # 原票操作已结案，才选回退分支
+    t_r = dr.make_tr()                                         # 页面＝C 此刻字节（停旧读回之后、建票之前读）
+    r = _open_rollback(dr, tid, t_r)
     dr.both_refuse()
     tk.drain(roots, r, wait_s=5)
+    rc, out = dr.checks("check-tr", "--a", str(roots.registry_repo), "--h", dr.t, "--t", t_r,
+                        "--pages", ",".join(PAGES))
+    assert rc == 0, out                                        # 接替前三项核对
     tk.supersede(roots, r)
     assert dr.stage(tid) == "superseded"
     dr.both_refuse()                                           # 接替之后由回退票接着停，没有空窗
@@ -191,22 +244,122 @@ def test_h2_interrupted_after_deployed_rollback_ticket(dr):
     # 原票只做了一页底稿：另一页已是 direct_c 却没有记录（采样 bad_record）→ 处置关闭会被拒。
     with pytest.raises(tk.TicketError, match="bad_record"):
         tk.close_disposal(roots, r, wait_s=5)
-    # 清单回退第 4 项：缺底稿的页在回退票下补做 --baseline-live（票下允许、不带 --consent、不写 C）
+    # 已有底稿的页不能借补底稿掩盖漂移（M1）；缺底稿且 C＝保全的页可以补
+    assert dr.admin("publish.py", "--baseline-live") == 2
     assert dr.admin("scripts/publish_health.py", "--baseline-live") == 0
     tk.close_disposal(roots, r, wait_s=5)
     assert dr.admin("publish.py", "--resolve-live", "--mismatch", "--action", "accept", "--ticket", r) == 2
+    assert dr.admin("scripts/publish_health.py", "--baseline-live") == 2      # 处置关闭之后也不行（M1）
     tk.advance(roots, r, "disposed")
     dr.land(r, dr.t, t_r)
     tk.advance(roots, r, "registry_restored")
+    for p in PAGES:                                            # 切回后 A 的正文＝保全原件＝C
+        assert (Path(roots.registry_repo) / "pages" / p).read_bytes() == w.c_bytes(p)[0]
     dr.dep.git("reset", "-q", "--hard", dr.p0)                 # 代码回到 P0（crontab 仍为停旧版）
     tk.advance(roots, r, "code_restored")
-    tk.advance(roots, r, "verified", evidence=["旧代码预览能生成、Kg 的 P0 上测试绿"])
+    tk.advance(roots, r, "verified", evidence=["P0 只生成＋预检（隔离 HOME），A/C 前后不变"])
     dr.both_refuse()
     dr.cron(CRON_RESTORE)                                      # 放行前最后一步恢复 crontab
     tk.release(roots, r)
     assert dr.stage(r) == "released"
-    # 登记已回 legacy：新代码（若误跑）仍是 2；旧代码按旧方式写 C（不读票）
-    dr.both_refuse()
+    dr.both_refuse()                                           # 登记已回 legacy：新代码（若误跑）仍是 2
+
+
+def test_m5_release_failure_after_cron_restore_restops_then_reverifies(dr):
+    """Codex r1 M5：恢复 crontab 后 release 失败（超过 10 分钟）→ 票仍非终态 → 立即重新停旧、reverify、再恢复、放行。"""
+    from datetime import timedelta
+    w, tk, roots = dr.w, dr.tk, dr.w.roots
+    tid = _to_partial_baseline(dr)
+    t_r = dr.make_tr()
+    r = _open_rollback(dr, tid, t_r)
+    tk.drain(roots, r, wait_s=5)
+    tk.supersede(roots, r)
+    tk.preserve(roots, r)
+    assert dr.admin("scripts/publish_health.py", "--baseline-live") == 0
+    tk.close_disposal(roots, r, wait_s=5)
+    tk.advance(roots, r, "disposed")
+    dr.land(r, dr.t, t_r)
+    tk.advance(roots, r, "registry_restored")
+    dr.dep.git("reset", "-q", "--hard", dr.p0)
+    tk.advance(roots, r, "code_restored")
+    tk.advance(roots, r, "verified", evidence=["x"])
+    dr.cron(CRON_RESTORE)
+    late = dr.fs.utc_now() + timedelta(minutes=11)
+    with pytest.raises(tk.TicketError, match="10"):
+        tk.release(roots, r, now=late)
+    assert dr.stage(r) == "verified"                           # 票仍非终态，旧定时行却已恢复 → 立即重新停旧
+    with pytest.raises(tk.TicketError):
+        tk.reverify(roots, r, evidence=["重核"])                # cron 还是恢复版 → reverify 不过
+    dr.cron(CRON_STOPPED)
+    tk.reverify(roots, r, evidence=["重新停旧并读回；进程/cwd/锁重核"])
+    dr.cron(CRON_RESTORE)
+    tk.release(roots, r)
+    assert dr.stage(r) == "released"
+
+
+@pytest.mark.parametrize("stage", ["open", "drained"])
+@pytest.mark.parametrize("state", ["pulled", "pushed_not_pulled", "clean"])
+def test_m6_abort_precheck(dr, stage, state):
+    """Codex r1 M6：open/drained 撤票前的可执行核对——部署已生效（已拉，或已推未拉）→ 不得撤；干净 → 可撤。"""
+    tk, roots = dr.tk, dr.w.roots
+    tid = dr.open_handover()
+    if stage == "drained":
+        tk.drain(roots, tid, wait_s=5)
+    if state == "pulled":
+        dr.dep.git("reset", "-q", "--hard", dr.d)
+    elif state == "pushed_not_pulled":
+        dr.dep.git("push", "-q", "-f", "origin", f"{dr.d}:refs/heads/main")
+    rc, out = dr.checks("abort-precheck", "--g", str(dr.dep.path), "--p0", dr.p0, "--a", str(roots.registry_repo),
+                        "--h", dr.h, "--tid", tid)
+    if state == "clean":
+        assert rc == 0, out
+        dr.cron(CRON_RESTORE)
+        tk.abort(roots, tid, evidence="abort-precheck OK；crontab 已恢复并读回")
+        assert dr.stage(tid) == "aborted"
+    else:
+        assert rc == 1, out
+        dr.cron(CRON_RESTORE)
+        tk.abort(roots, tid, evidence="演示：代码本身不拦")       # 固定版本照样允许——所以清单必须先跑核对
+        assert dr.stage(tid) == "aborted"
+
+
+@pytest.mark.skip(reason="B2：依赖 docs-site 分支 fix/live-pages-gate-stopped-window（deploy_gate 认可获批停旧窗口："
+                         "票＋停旧版 crontab 摘要＋精确 6 个任务名）。该分支合入 docs-site main 后启用：用清单生成的停旧版"
+                         " crontab 跑真实 deploy_gate 与隔离的 switch_a start/resume，正向与回退都要走通。")
+def test_b2_real_deploy_gate_accepts_approved_stop_window(dr):
+    gate = KD / "tools" / "site-deploy" / "deploy_gate.py"
+    assert gate.exists()
+    raise AssertionError("待启用：见 skip 理由")
+
+
+def test_b4_p0_cli_would_sync_docs_site_and_checklist_does_not_run_it():
+    """Codex r1 B4：P0 的 publish.py main 在 --output 之后仍无条件同步 ~/docs-site，所以回退验证不能在生产 HOME 跑 P0 CLI。"""
+    r = subprocess.run(["git", "-C", str(REPO), "show", "6e9257c:publish.py"], capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.skip("本克隆没有 P0（6e9257c）的历史（CI 浅克隆）")
+    main_src = r.stdout[r.stdout.index("def main()"):]
+    assert 'sync_docs_site(Path.home() / "docs-site"' in main_src
+    text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
+    rb = text[text.index("## 2. 中断与回退"):]
+    assert "publish.py --output" not in rb and "--output <临时目录>" not in rb
+    assert "p2a_p0_verify.sh" in rb
+
+
+def test_b4_p0_generation_only_verification_leaves_a_and_c_untouched(dr, tmp_path):
+    r = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", "6e9257c^{commit}"])
+    if r.returncode != 0:
+        pytest.skip("本克隆没有 P0（6e9257c）的历史（CI 浅克隆）")
+    w = dr.w
+    snap = lambda: (w.a.git("rev-parse", "HEAD"), w.a.git("status", "--porcelain"),  # noqa: E731
+                    w.a.git("ls-remote", "origin", "refs/heads/main"), w.c_bytes(MAIN), w.c_bytes(HEALTH))
+    before = snap()
+    data = tmp_path / "articles.jsonl"
+    data.write_text("")
+    p = subprocess.run(["bash", str(REPO / "scripts" / "p2a_p0_verify.sh"), str(REPO), "6e9257c", str(data)],
+                       capture_output=True, text=True, timeout=300, env={**w.env, "HOME": str(tmp_path / "home")})
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "P0 生成与预检完成" in p.stdout
+    assert snap() == before
 
 
 def test_h2_interrupt_in_each_stage_rechecks_readback(dr):
@@ -233,21 +386,6 @@ def test_h2_interrupt_in_each_stage_rechecks_readback(dr):
     with pytest.raises(tk.TicketError):                        # 登记还没落 → 不能 registry_landed
         tk.advance(roots, tid, "registry_landed")
     dr.both_refuse()
-
-
-def test_pull_applied_but_ticket_still_drained_goes_forward_not_abort(dr):
-    """git pull 已生效但票仍 drained：只能 deploying→deployed（再走回退票）。代码只在 crontab 已恢复时才允许撤票、
-    不核检出 HEAD——这一条靠清单约束（不能撤），用例钉住清单写了这句。"""
-    tk, roots = dr.tk, dr.w.roots
-    tid = dr.open_handover()
-    tk.drain(roots, tid, wait_s=5)
-    dr.dep.git("reset", "-q", "--hard", dr.d)                  # 部署已生效
-    tk.advance(roots, tid, "deploying")
-    tk.advance(roots, tid, "deployed")
-    with pytest.raises(tk.TicketError):
-        tk.abort(roots, tid, evidence="x")
-    text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
-    assert "不得 abort" in text
 
 
 def test_checklist_restores_crontab_last_in_rollback_and_deploying_before_deploy():
@@ -280,14 +418,13 @@ def test_old_code_write_then_new_code_detects_and_same_bytes_harmless(dr):
     w.put_c(MAIN, pair[0], pair[1])                            # 同字节写回（两件字节都相同，例如从备份 cp）→ 不报
     assert w.judge(MAIN).verdict == "ok"
     assert dr.entry("main", "<html>v2</html>") == 0
-    import publish
-    # 旧代码（P0 的 publish_html）即使写同样的 HTML，.gz 也带时间戳、字节不同 → 新代码第 5 步判不符 → 6（安全方向）
-    publish.publish_html(w.c / MAIN, "<html>v2</html>")
+    # 旧代码（P0 的 publish_html：gzip.open 文本写，带时间戳）即使写同样的 HTML，.gz 字节也不同 → 新代码第 5 步 6
+    old_code_write(w.c / MAIN, "<html>v2</html>")
     assert w.c_bytes(MAIN)[1] != gzip.compress(b"<html>v2</html>", compresslevel=9, mtime=0)
     assert w.judge(MAIN).verdict == "mismatch"
     assert dr.entry("main", "<html>v3</html>") == 6
     assert (w.c / MAIN).read_text() == "<html>v2</html>"
-    publish.publish_html(w.c / HEALTH, "<html>old code page</html>")   # 旧代码写了不同的页面
+    old_code_write(w.c / HEALTH, "<html>old code page</html>")   # 旧代码写了不同的页面
     assert dr.entry("health", "<html>h3</html>") == 6
     assert (w.c / HEALTH).read_text() == "<html>old code page</html>"
 
