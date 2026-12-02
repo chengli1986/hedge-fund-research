@@ -113,6 +113,7 @@ $LP ticket open --kind handover \
 ## 2. 中断与回退
 
 **`open`／`drained` 中断（没部署、没登记过操作）**
+0. 先核 `$G` HEAD 仍＝P0：若部署已生效（HEAD＝D，例如 `git pull` 已跑），**不得 abort**——先 `advance --to deploying`、`--to deployed`，再按下面「`deploying` 及以后」开回退票（票代码只核 crontab 已恢复、不核检出 HEAD，这一条靠清单）。
 1. 恢复 crontab（当次同意）：`crontab ~/backups/crontab.pre-p2a-$U`，读回＝`CRON_RESTORE`。
 2. `$LP ticket abort --tid <TID> --evidence "crontab 已恢复并读回 <摘要> <时刻>"`。
 3. GitHub main 没动（实现选择第 11 条的好处），GMIA 旧代码照常当晚运行。
@@ -121,7 +122,7 @@ $LP ticket open --kind handover \
 1. crontab 必须是停旧版：若第 7 步已恢复，先（当次同意）重新装 `crontab.stopped-$U` 并读回＝`CRON_STOPPED`。
 2. 准备 legacy 提交 T_r（Kd）：从当前 A HEAD 出发，两页登记改回 `legacy/not_handed_over/null`；若原票已落登记，**同一提交**把 `pages/<页>` 换成第 3 步保全清单里的 C 原件字节（a-status「kept→not_handed_over」要求 sha256＝保全记录原件哈希，设计 §3.3），提交说明写保全清单路径；原票没落登记 → 不需要 T_r，`registry_restored` 只核仍是 legacy。
 3. `$LP ticket open --kind rollback --pages <同原票> --H <A 当前 HEAD> --T <T_r 或 H> --supersedes <原TID> --old-sha <P0> --deploy-repo /home/ubuntu/hedge-fund-research --cron-stopped-sha256 <CRON_STOPPED> --cron-restore-sha256 <CRON_RESTORE> [--approved-resolve 页:动作:备份身份 …]`（处置内容建票时写死）→ `ticket drain` → `ticket supersede --tid <R>` → `ticket preserve --tid <R>`（C 两件＋两页状态目录复制到 `handover/rollback-<UTC>/`）。
-4. 有未处置运行或不符：`python3 $G/publish.py --resolve-live … --ticket <R>`（健康页用 `publish_health.py`），只能做获批清单里的；孤立意图件用 `--clear-orphans-live --ticket <R>`；然后 `ticket close-disposal --tid <R>` → `advance --to disposed`。
+4. 原票只做了部分底稿（或一页都没做）而登记已落：缺底稿的页此时登记是 direct_c 却没有记录，`close-disposal` 会因采样 `bad_record` 拒绝——先在回退票下对这些页补做 `--baseline-live`（票下允许、不带 `--consent`、不写 C；T10 演练 `test_h2_interrupted_after_deployed_rollback_ticket` 实测）。有未处置运行或不符：`python3 $G/publish.py --resolve-live … --ticket <R>`（健康页用 `publish_health.py`），只能做获批清单里的；孤立意图件用 `--clear-orphans-live --ticket <R>`；然后 `ticket close-disposal --tid <R>` → `advance --to disposed`。
 5. 有 T_r：V0.8 L-1 带票落地（`switch_a.py start … --ticket <R>`），`advance --to registry_restored`。
 6. `$G` 回到 P0（当次同意）：GitHub 上已是 D 的话，先在 Kg 做 revert 提交（或经同意 `push --force-with-lease=main:D origin P0:main`，二选一由用户当次定），再 `git -C $G pull --ff-only`／`reset` 到对应 SHA；读回 HEAD＝`--old-sha`、干净；`advance --to code_restored`（crontab 仍为停旧版）。若走 revert 提交，`--old-sha` 必须在建票时就写成那个 revert 提交——**这一点要在开回退票前定好**（见风险 3）。
 7. 旧代码验证：旧 `publish.py` 不读记录（12-02 读 `publish.py:2385-2445` 已核：旧 `_record` 只追加），所以 GMIA 不需要「重建旧记录基线」；只需核旧代码 `--output <临时目录>` 预览能生成、`python3 -m pytest tests/ -q -p no:cacheprovider` 在 Kg 的 P0 上绿。`advance --to verified --evidence …`。

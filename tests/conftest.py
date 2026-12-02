@@ -41,6 +41,7 @@ def chromium():
 def pytest_configure(config):
     config.addinivalue_line("markers", "live: tests that hit live websites")
     config.addinivalue_line("markers", "nightly: nightly regression tests")
+    config.addinivalue_line("markers", "slow: long sandbox drills (live-pages P2a handover); run locally and in CI")
 
 
 # ---------------------------------------------------------------------------
