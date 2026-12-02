@@ -560,7 +560,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help="write the page to this directory instead of the deploy "
                                       "directory, and do not sync docs-site")
     parser.add_argument("--json", action="store_true", help="print the model and write nothing")
+    import live_publish
+    live_publish.add_admin_args(parser)
     args = parser.parse_args(argv)
+    if live_publish.admin_requested(args):     # 管理命令：不生成页面；页面固定为健康页
+        if args.out or args.json:
+            print("REFUSE: 管理命令不接受 --out/--json", file=sys.stderr)
+            return 2
+        return live_publish.run_admin(args, OUTPUT_NAME, live_publish.WAIT_HEALTH)
 
     health = build_health(**load_inputs(datetime.now(BJT)))
     if args.json:

@@ -2320,15 +2320,19 @@ def _sync_docs_site(docs_repo: Path, html_content: str, relpath: str) -> bool:
     return True
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Load data, generate HTML, publish it, and sync the page into docs-site."""
+    import live_publish
     parser = argparse.ArgumentParser(description="Hedge Fund Research — HTML publisher")
     parser.add_argument(
         "--output",
         default=os.environ.get("HEDGE_FUND_RESEARCH_OUTPUT", str(OUTPUT_FILE)),
         help="Output HTML path (default: /var/www/overview/hedge-fund-research.html)",
     )
-    args = parser.parse_args()
+    live_publish.add_admin_args(parser)
+    args = parser.parse_args(argv)
+    if live_publish.admin_requested(args):     # 管理命令：不生成页面、不跑预检；页面由入口决定
+        return live_publish.run_admin(args, OUTPUT_FILE.name, live_publish.WAIT_PUBLISH)
 
     articles = load_articles()
     html_content = generate_html(articles)
