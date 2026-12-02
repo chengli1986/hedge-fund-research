@@ -18,9 +18,15 @@ The structure holds all five pipeline stages from the start; only stage 1 is
 filled. Inventing metrics for the stages that have not been audited yet would
 put numbers on a wall that nobody has checked -- worse than a blank.
 
-    python3 scripts/publish_health.py              # build, publish, sync
-    python3 scripts/publish_health.py --out DIR    # write elsewhere, no sync
+    python3 scripts/publish_health.py              # build and publish to /var/www/overview
+    python3 scripts/publish_health.py --out DIR    # preview elsewhere (no lock, no record)
     python3 scripts/publish_health.py --json       # print the model, write nothing
+    python3 scripts/publish_health.py --baseline-live | --resolve-live ... | --clear-orphans-live
+
+Since live-pages P2a the page is written only to /var/www/overview through live_publish
+(GMIA lock, gate, records under ~/.local/state/gmia-publish/hedge-fund-research-health.html/);
+it is no longer copied into docs-site. Exit code: a publish failure (2/5/6/7, unknown as 6)
+outranks a stale input (1), which outranks 0.
 """
 from __future__ import annotations
 
@@ -44,7 +50,6 @@ AB_FILE = BASE_DIR / "data" / "ab-gate.jsonl"
 SOURCES_FILE = BASE_DIR / "config" / "sources.json"
 OUTPUT_NAME = "hedge-fund-research-health.html"
 DEPLOY_DIR = Path("/var/www/overview")
-DOCS_PAGE_RELPATH = f"pages/{OUTPUT_NAME}"
 
 # How old an input may be before the page says so. One nightly cycle plus
 # nothing: at 04:50 BJT today's 04:15 data is 35 minutes old and yesterday's
@@ -558,7 +563,7 @@ def load_inputs(now: datetime) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build the stage-1 health page")
     parser.add_argument("--out", help="write the page to this directory instead of the deploy "
-                                      "directory, and do not sync docs-site")
+                                      "directory (a preview: no lock, no record)")
     parser.add_argument("--json", action="store_true", help="print the model and write nothing")
     import live_publish
     live_publish.add_admin_args(parser)
@@ -574,25 +579,31 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(health, ensure_ascii=False, indent=1))
         return exit_code(health)
 
-    import publish  # reuse the atomic .html + .gz writer and the docs-site sync
+    import live_gate
+    import publish  # publish_live: preview check + live_publish engine
 
+    try:
+        mode = live_gate.mode_from_env()
+    except live_gate.LiveError as e:
+        print(f"REFUSE: {e}", file=sys.stderr)
+        return e.code
+    out_dir = Path(args.out) if args.out else (live_gate.deploy_root(mode) if mode.test else DEPLOY_DIR)
+    source = live_publish.source_identity(BASE_DIR)
     page = render_html(health)
-    out_dir = Path(args.out) if args.out else DEPLOY_DIR
-    res = publish.publish_live(out_dir / OUTPUT_NAME, page, page=OUTPUT_NAME, wait_s=20.0)
-    for w in res.warn:
+    res = publish.publish_live(out_dir / OUTPUT_NAME, page, page=OUTPUT_NAME, wait_s=live_publish.WAIT_HEALTH,
+                               source=source)
+    for w in res.warn:                  # 0＋WARN 原样打印（G-10）
         print(f"WARN: {w}", file=sys.stderr)
-    if res.rc != 0:
-        return res.rc
-    print(f"wrote {out_dir / OUTPUT_NAME}")
-
-    if not args.out:
-        docs_repo = Path.home() / "docs-site"
-        if not publish.sync_docs_site(docs_repo, page, relpath=DOCS_PAGE_RELPATH):
-            return 3
-
     for item in health["stale"]:
         print(f"STALE INPUT: {item['input']} ({item['age_hours']})", file=sys.stderr)
-    return exit_code(health)
+    return combined_exit(res.rc, exit_code(health))
+
+
+def combined_exit(publish_rc: int, health_rc: int) -> int:
+    """设计 §6.1 健康页：发布失败 2/5/6/7（未知码按 6）＞ 输入陈旧的 1 ＞ 0。"""
+    if publish_rc != 0:
+        return publish_rc if publish_rc in (2, 5, 6, 7) else 6
+    return health_rc
 
 
 if __name__ == "__main__":

@@ -2227,9 +2227,11 @@ def publish_live(output_file: Path, html_content: str, *, page: str = "hedge-fun
                                      note=note, env=env)
 
 
-# publish.py exit code when the dashboard was written but the docs-site sync
-# failed. run_pipeline.sh records it as Stage4:docs-sync and still runs Stage 5.
-DOCS_SYNC_FAILED = 3
+# Exit codes follow live-pages design V0.7 §2.6 (run_pipeline.sh, the monthly wrapper and
+# publish_health.py branch on them): 0 published (a WARN on stderr may say the run log is still
+# to be closed), 2 refused / 5 not written (live page untouched), 6 live page needs --resolve-live,
+# 7 page is live but its record is missing. The old 3 (docs-site copy failed) is gone with the copy:
+# since P2a the two GMIA pages are written only to /var/www/overview, never into docs-site.
 # The page failed the stage-5 checks before going live: nothing was written,
 # the previous page stays up. run_pipeline.sh records Stage4:precheck.
 PRECHECK_FAILED = 4
@@ -2248,91 +2250,33 @@ def _precheck(html_content: str, articles: list[dict]) -> list[str]:
     counts = chk.recount(articles, ids, chk.built_date(html_content)) if ids else None
     result = chk.check_dashboard(html_content, ids, counts=counts)
     return [f"{c['check']}: {c['detail']}" for c in result["checks"] if not c["passed"]]
-DOCS_PAGE_RELPATH = "pages/hedge-fund-research.html"
-
-
-def sync_docs_site(docs_repo: Path, html_content: str,
-                   relpath: str = DOCS_PAGE_RELPATH) -> bool:
-    """Copy the page into docs-site, commit only that file, and push.
-
-    relpath names which page: the bulletin by default, and the stage-1 health
-    page (scripts/publish_health.py) passes its own. Two generators writing
-    into one shared repo is exactly why the commit takes a pathspec.
-
-    Returns False when the commit or push fails, after saying so on stderr.
-    docs-site is shared with other crons, so:
-      - the commit takes a pathspec; until 2026-09-14 a bare `git commit -m`
-        would also have committed whatever another writer had staged;
-      - nothing pulls or rebases here, because the working tree routinely
-        holds other writers' uncommitted changes. A local commit left by a
-        rejected push is carried by the next successful one.
-    An absent docs-site (a dev machine) is not a failure.
-    """
-    try:
-        return _sync_docs_site(docs_repo, html_content, relpath)
-    except Exception as e:   # noqa: BLE001 -- any failure here is "page live, sync failed"
-        # A PermissionError copying the page used to escape as exit 1, which
-        # run_pipeline.sh reads as "not published" and skips stage 5 although
-        # the page was already live (stage-4 audit P9).
-        print(f"ERROR: docs-site sync failed: {type(e).__name__}: {e}", file=sys.stderr)
-        return False
-
-
-def _sync_docs_site(docs_repo: Path, html_content: str, relpath: str) -> bool:
-    import subprocess
-
-    page = docs_repo / relpath
-    if not page.parent.exists():
-        print("docs-site: not present, skipping sync")
-        return True
-
-    def git(*args):
-        return subprocess.run(["git", "-C", str(docs_repo), *args], capture_output=True, text=True)
-
-    page.write_text(html_content, encoding="utf-8")
-
-    file_tracked = git("ls-files", "--error-unmatch", relpath).returncode == 0
-    no_new_content = file_tracked and \
-        git("diff", "HEAD", "--quiet", "--", relpath).returncode == 0
-
-    ahead = git("rev-list", "--count", "@{u}..HEAD")
-    has_pending_push = ahead.returncode == 0 and ahead.stdout.strip() not in ("", "0")
-
-    if no_new_content and not has_pending_push:
-        print("docs-site: no change, skipping commit")
-        return True
-
-    stamp = datetime.now(BJT).strftime("%Y-%m-%d %H:%M BJT")
-    message = f"sync: {Path(relpath).name} from pipeline ({stamp})"
-    steps = []
-    if not no_new_content:
-        steps += [("add", ("add", "--", relpath)),
-                  ("commit", ("commit", "-m", message, "--", relpath))]
-    steps.append(("push", ("push",)))
-    for step, args in steps:
-        result = git(*args)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout).strip().splitlines()
-            print(f"ERROR: docs-site sync failed at git {step}: "
-                  f"{detail[-1] if detail else 'no output'}", file=sys.stderr)
-            return False
-    print(f"Synced docs-site: {page}")
-    return True
-
-
 def main(argv: list[str] | None = None) -> int:
-    """Load data, generate HTML, publish it, and sync the page into docs-site."""
+    """Load data, generate HTML, check it, and publish it (live: design V0.7 §2.4; exit codes §2.6)."""
+    import live_gate
     import live_publish
     parser = argparse.ArgumentParser(description="Hedge Fund Research — HTML publisher")
     parser.add_argument(
-        "--output",
-        default=os.environ.get("HEDGE_FUND_RESEARCH_OUTPUT", str(OUTPUT_FILE)),
-        help="Output HTML path (default: /var/www/overview/hedge-fund-research.html)",
+        "--output", default=None,
+        help="Output HTML path (default: /var/www/overview/hedge-fund-research.html; a path outside it "
+             "is a preview: written as is, no lock, no record)",
     )
     live_publish.add_admin_args(parser)
     args = parser.parse_args(argv)
     if live_publish.admin_requested(args):     # 管理命令：不生成页面、不跑预检；页面由入口决定
         return live_publish.run_admin(args, OUTPUT_FILE.name, live_publish.WAIT_PUBLISH)
+    try:
+        mode = live_gate.mode_from_env()
+    except live_gate.LiveError as e:
+        print(f"REFUSE: {e}", file=sys.stderr)
+        return e.code
+    if args.output:
+        output_file = Path(args.output)
+    elif mode.test:            # HEDGE_FUND_RESEARCH_OUTPUT 只在测试模式生效（生产模式忽略并已打 WARN）
+        output_file = Path(os.environ.get("HEDGE_FUND_RESEARCH_OUTPUT")
+                           or live_gate.deploy_root(mode) / OUTPUT_FILE.name)
+    else:
+        output_file = OUTPUT_FILE
+    source = live_publish.source_identity(BASE_DIR)      # 生成开始时取一次，整次运行同一个值
 
     articles = load_articles()
     html_content = generate_html(articles)
@@ -2344,16 +2288,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ✗ {line}", file=sys.stderr)
         return PRECHECK_FAILED
 
-    output_file = Path(args.output)
-    res = publish_live(output_file, html_content)
-    for w in res.warn:
+    res = publish_live(output_file, html_content, wait_s=live_publish.WAIT_PUBLISH, source=source)
+    for w in res.warn:                  # 0＋WARN（「已发布，日志待结案」）原样打出，退出码仍是 0（G-19）
         print(f"WARN: {w}", file=sys.stderr)
     if res.rc != 0:
         return res.rc
     print(f"Written {len(html_content)} bytes to {output_file}")
-
-    if not sync_docs_site(Path.home() / "docs-site", html_content):
-        return DOCS_SYNC_FAILED
     return 0
 
 

@@ -174,18 +174,15 @@ def test_publish_keeps_yesterdays_page_when_the_check_fails(tmp_path, monkeypatc
     monkeypatch.setattr(publish, "load_articles", lambda: list(ARTICLES))
     real = publish.generate_html
     monkeypatch.setattr(publish, "generate_html", lambda arts: _drop_section(real(arts), "aqr"))
-    synced = []
-    monkeypatch.setattr(publish, "sync_docs_site", lambda repo, html: synced.append(1) or True)
     monkeypatch.setattr(sys, "argv", ["publish.py", "--output", str(out)])
     assert publish.main() == publish.PRECHECK_FAILED
     assert out.read_text(encoding="utf-8") == "yesterday"
-    assert not (tmp_path / "page.html.gz").exists() and not synced
+    assert not (tmp_path / "page.html.gz").exists()
 
 
 def test_publish_goes_live_when_the_check_passes(tmp_path, monkeypatch):
     out = tmp_path / "page.html"
     monkeypatch.setattr(publish, "load_articles", lambda: list(ARTICLES))
-    monkeypatch.setattr(publish, "sync_docs_site", lambda repo, html: True)
     monkeypatch.setattr(sys, "argv", ["publish.py", "--output", str(out)])
     assert publish.main() == 0
     assert 'data-stat="total">5<' in out.read_text(encoding="utf-8")

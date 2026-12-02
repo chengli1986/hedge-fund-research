@@ -1,10 +1,10 @@
-"""publish_html and sync_docs_site under failure (stage-4 audit P8, P9).
+"""publish_html under failure (stage-4 audit P8; P9 is obsolete since live-pages P2a).
 
 P8: the second rename failing left html v2 next to gz v1 (readers get the gz),
     and a gz write that failed half way left a ~4MB hidden temp file per try.
-P9: an exception while copying the page into docs-site (PermissionError) was
-    exit 1, which run_pipeline.sh reads as "page not published" and skips
-    stage 5, although the page was already live. It must be exit 3.
+P9 (the docs-site copy raising) went away with the copy: since P2a publish.py
+    never writes docs-site; the preview test below pins that main() of a
+    preview neither returns the old 3 nor touches a docs-site under HOME.
 """
 import gzip
 import os
@@ -79,32 +79,15 @@ def test_a_normal_publish_moves_both(tmp_path):
     assert (html, gz, names) == ("v2", "v2", ["p.html", "p.html.gz"])
 
 
-@pytest.fixture
-def readonly_docs(tmp_path):
-    repo = tmp_path / "docs"
-    (repo / "pages").mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    page = repo / "pages" / "hedge-fund-research.html"
-    page.write_text("old")
-    page.chmod(0o444)
-    yield repo
-    page.chmod(0o644)
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
-def test_an_exception_during_the_docs_copy_is_a_sync_failure(readonly_docs, capsys):
-    assert publish.sync_docs_site(readonly_docs, "new") is False
-    assert "PermissionError" in capsys.readouterr().err
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file permissions")
-def test_main_exits_3_not_1_when_the_docs_copy_raises(readonly_docs, tmp_path, monkeypatch):
+def test_main_preview_never_touches_a_docs_site_under_home(tmp_path, monkeypatch):
+    """旧 test_main_exits_3_not_1_when_the_docs_copy_raises：拷贝没了，退出码 3 也没了。"""
     monkeypatch.setattr(publish, "load_articles", lambda: [])
     monkeypatch.setattr(publish, "generate_html", lambda articles: "<html></html>")
     monkeypatch.setattr(publish, "_precheck", lambda html, articles: [])
-    monkeypatch.setattr(publish.Path, "home", classmethod(lambda cls: readonly_docs.parent / "home"))
-    (readonly_docs.parent / "home").mkdir()
-    (readonly_docs.parent / "home" / "docs-site").symlink_to(readonly_docs)
-    monkeypatch.setattr(sys, "argv", ["publish.py", "--output", str(tmp_path / "page.html")])
-    assert publish.main() == publish.DOCS_SYNC_FAILED
+    home = tmp_path / "home"
+    (home / "docs-site" / "pages").mkdir(parents=True)
+    monkeypatch.setattr(publish.Path, "home", classmethod(lambda cls: home))
+    assert publish.main(["--output", str(tmp_path / "page.html")]) == 0
     assert (tmp_path / "page.html").read_text() == "<html></html>"
+    assert not list((home / "docs-site" / "pages").iterdir())
+    assert not hasattr(publish, "sync_docs_site") and not hasattr(publish, "DOCS_SYNC_FAILED")
