@@ -114,26 +114,46 @@ fi
 if [[ ${#failed_stages[@]} -gt 0 ]]; then
   echo "WARN: publishing with degraded data (failed: ${failed_stages[*]})"
 fi
-# Exit 3 = the dashboard was written but the docs-site sync (commit/push)
-# failed: an alert, not a reason to skip Stage 5 -- the page is live.
-# Exit 4 = the new page failed the stage-5 checks before going live; nothing
-# was written and yesterday's page is still up (stage-4 audit 2026-10-09).
+# publish.py exit codes (design 2.6; the caller branches only on this table):
+#   0 = published.            4 = pre-check failed before the lock; nothing
+#   2, 5 = nothing written    (yesterday's page is still up). Stage 5 skipped.
+#   6, signal (>=128), unknown (incl. 1, 3) = live file state uncertain, the
+#       publisher stopped: Stage 5 is NOT run (it would bless or condemn a
+#       half state); a read-only diagnostic is printed instead.
+#   7 = page written, durable record missing: Stage 5 still runs.
+# Any non-zero code fails the night (exit 1).
 python3 publish.py
 publish_rc=$?
-if [[ $publish_rc -eq 3 ]]; then
-  failed_stages+=("Stage4:docs-sync")
-elif [[ $publish_rc -eq 4 ]]; then
-  failed_stages+=("Stage4:precheck")
-elif [[ $publish_rc -ne 0 ]]; then
-  failed_stages+=("Stage4:publish")
-fi
+run_stage5=1
+case $publish_rc in
+  0) ;;
+  4) failed_stages+=("Stage4:precheck"); run_stage5=0 ;;
+  2|5) failed_stages+=("Stage4:not-written"); run_stage5=0 ;;
+  7) failed_stages+=("Stage4:record") ;;
+  *)
+    failed_stages+=("Stage4:pending"); run_stage5=0
+    # Diagnostic only: its failure is reported and never changes the verdict.
+    diag_pin=$(cat livepub.pin 2>/dev/null)
+    diag_pin_rc=$?
+    if [[ $diag_pin_rc -ne 0 || -z "$diag_pin" ]]; then
+      echo "诊断不可用（rc=${diag_pin_rc:-1}，livepub.pin 缺失或读不出）"
+    else
+      python3 -I "$diag_pin" status --json
+      diag_rc=$?
+      if [[ $diag_rc -ne 0 ]]; then
+        echo "诊断不可用（rc=$diag_rc）"
+      fi
+    fi
+    ;;
+esac
 
 # Stage 5: the same checks as publish.py's pre-check, on the live file:
 # every fund has its section, the numbers match a recount of the data, the
 # data islands parse, the scripts parse, the .gz is this page, and the file
-# was written by this run. Skipped when nothing new was published.
+# was written by this run. Skipped when nothing new was published (4, 2, 5)
+# or the live state is uncertain (6, signal, unknown).
 # Failure is reported as a stage failure so cron-wrapper alerts.
-if [[ ! " ${failed_stages[*]} " =~ " Stage4:publish " && ! " ${failed_stages[*]} " =~ " Stage4:precheck " ]]; then
+if [[ $run_stage5 -eq 1 ]]; then
   if ! python3 scripts/check_dashboard_html.py --written-after "$PIPELINE_START_EPOCH"; then
     failed_stages+=("Stage5:dashboard-sanity")
     echo "WARN: dashboard HTML sanity check failed — page may be broken at /var/www/overview/hedge-fund-research.html"

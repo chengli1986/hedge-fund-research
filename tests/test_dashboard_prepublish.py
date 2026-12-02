@@ -193,10 +193,9 @@ def test_publish_goes_live_when_the_check_passes(tmp_path, monkeypatch):
 
 def test_run_pipeline_reads_the_precheck_exit_and_skips_stage_5():
     script = (REPO / "run_pipeline.sh").read_text()
-    assert re.search(r'publish_rc -eq 4 \]\]; then\s*\n\s*failed_stages\+=\("Stage4:precheck"\)', script), (
-        "exit 4 from publish.py is not recorded as Stage4:precheck")
-    stage5 = [ln for ln in script.splitlines() if "Stage4:publish" in ln and "failed_stages[*]" in ln]
-    assert stage5 and all("Stage4:precheck" in ln for ln in stage5), stage5
+    assert re.search(r'\n\s*4\) failed_stages\+=\("Stage4:precheck"\); run_stage5=0', script), (
+        "exit 4 from publish.py is not recorded as Stage4:precheck with Stage 5 skipped")
+    assert "if [[ $run_stage5 -eq 1 ]]" in script, "Stage 5 is not gated on the publish exit code"
 
 
 # ── pre-merge review, 2026-10-10 ─────────────────────────────────────────────

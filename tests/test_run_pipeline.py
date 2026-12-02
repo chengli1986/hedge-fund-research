@@ -19,7 +19,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "run_pipeline.sh"
 def _run(tmp_path, publish_rc=0, analyze_rc=0, validator=None, tag_rc=0, refine_rc=0):
     home = tmp_path / "home"
     repo = home / "hedge-fund-research"
-    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts").mkdir(parents=True, exist_ok=True)
     (repo / "config").mkdir()
     if validator is None:
         (repo / "config" / ".last_validated").touch()      # skip the weekly validation
@@ -83,16 +83,74 @@ def test_all_stages_ok(tmp_path):
     assert rc == 0 and "all stages OK" in out and stage5
 
 
-def test_a_docs_site_sync_failure_alerts_but_the_page_is_still_checked(tmp_path):
-    rc, out, stage5 = _run(tmp_path, publish_rc=3)
-    assert rc == 1
-    assert "Stage4:docs-sync" in out and "Stage4:publish" not in out
-    assert stage5, "the page was published; Stage 5 must still check it"
+def _run_diag(tmp_path, publish_rc, pin="ok", diag_rc=0):
+    """Like _run, but with a livepub.pin whose script records that it ran.
+
+    pin: "ok" = pin file points at a stub exiting diag_rc; "missing" = no
+    pin file; "unreadable" = pin file is a directory (cat fails).
+    """
+    diag_marker = tmp_path / "diag-ran"
+    diag = tmp_path / "livepub-stub.py"
+    diag.write_text(
+        "import sys\n"
+        f"open({str(diag_marker)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
+        f"sys.exit({diag_rc})\n")
+    # _run builds the repo itself; pre-create the pin in the same fake home.
+    repo = tmp_path / "home" / "hedge-fund-research"
+    repo.mkdir(parents=True)
+    if pin == "ok":
+        (repo / "livepub.pin").write_text(str(diag) + "\n")
+    elif pin == "unreadable":
+        (repo / "livepub.pin").mkdir()
+    rc, out, stage5 = _run(tmp_path, publish_rc=publish_rc)
+    return rc, out, stage5, diag_marker
 
 
-def test_a_publish_failure_skips_stage5(tmp_path):
+@pytest.mark.parametrize("code,mark", [(4, "Stage4:precheck"), (2, "Stage4:not-written"),
+                                       (5, "Stage4:not-written")])
+def test_g9_not_written_codes_skip_stage5(tmp_path, code, mark):
+    rc, out, stage5, diag = _run_diag(tmp_path, code)
+    assert rc == 1 and mark in out and not stage5
+    assert "Stage4:pending" not in out and not diag.exists()
+
+
+@pytest.mark.parametrize("code", [6, 1, 3, 9, 128, 130, 143])
+def test_g9_pending_codes_skip_stage5_and_run_the_diagnostic(tmp_path, code):
+    rc, out, stage5, diag = _run_diag(tmp_path, code)
+    assert rc == 1 and "Stage4:pending" in out and not stage5
+    assert "Stage4:publish" not in out
+    assert diag.exists() and diag.read_text() == "status --json"
+
+
+def test_g9_record_failure_still_runs_stage5(tmp_path):
+    rc, out, stage5, diag = _run_diag(tmp_path, 7)
+    assert rc == 1 and "Stage4:record" in out and stage5
+    assert not diag.exists()
+
+
+def test_g9_success_has_no_diagnostic(tmp_path):
+    rc, out, stage5, diag = _run_diag(tmp_path, 0)
+    assert rc == 0 and stage5 and not diag.exists()
+
+
+@pytest.mark.parametrize("pin,diag_rc", [("ok", 3), ("missing", 0), ("unreadable", 0)])
+def test_g9_a_failing_diagnostic_does_not_change_the_verdict(tmp_path, pin, diag_rc):
+    rc, out, stage5, diag = _run_diag(tmp_path, 6, pin=pin, diag_rc=diag_rc)
+    assert rc == 1 and "Stage4:pending" in out and not stage5
+    assert "Stage4:publish" not in out
+    if pin == "ok":
+        assert diag.exists()
+        assert f"rc={diag_rc}" in out
+    assert "诊断不可用" in out
+
+
+def test_the_docs_site_sync_stage_is_gone(tmp_path):
+    assert "docs-sync" not in SCRIPT.read_text()
+
+
+def test_an_unknown_publish_failure_skips_stage5(tmp_path):
     rc, out, stage5 = _run(tmp_path, publish_rc=1)
-    assert rc == 1 and "Stage4:publish" in out and not stage5
+    assert rc == 1 and "Stage4:pending" in out and not stage5
 
 
 def test_an_analysis_failure_still_publishes_and_checks(tmp_path):
