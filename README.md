@@ -71,12 +71,16 @@ run_pipeline.sh         — Orchestrator (stages 1, 1b, 2, 3, 3b, 4, 5)
   publish.py            — Stage 4: generate bilingual HTML dashboard (default view: Tags,
                           intersection filter + search; also Timeline, Funds, Sources).
                           Checked BEFORE it goes live against an independent recount
-                          (exit 4 = check failed, yesterday's page kept); exit 3 = live
-                          but the docs-site copy failed. Needs `node` (script syntax check).
-                          Live writes go through `publish_live` (GMIA's own lock tried once,
-                          backup of the old page + .gz, one record line; all best-effort)
-                          around the unchanged `publish_html`; state in
-                          `~/.local/state/gmia-publish/`.
+                          (exit 4 = check failed before the lock, yesterday's page kept).
+                          Needs `node` (script syntax check). Since live-pages P2a the page is
+                          written only to /var/www/overview (no docs-site copy, no exit 3) by
+                          `live_publish.py`: GMIA lock (120 s; health page 20 s), registry +
+                          handover-ticket gate read from the pinned livepub release
+                          (`livepub.pin`), intent log, .gz then body, readback with same-run
+                          restore, archive, per-page records in
+                          `~/.local/state/gmia-publish/<page>/`. Exit codes 0/2/4/5/6/7 per
+                          docs/live-publish-runbook.md; recovery: `--baseline-live`,
+                          `--resolve-live`, `--clear-orphans-live`.
   scripts/check_dashboard_html.py
                         — Stage 5: the same checks on the live file and its .gz
 ```
