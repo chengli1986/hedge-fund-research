@@ -181,19 +181,29 @@ if [[ "$ALERT_ONLY" != "1" ]]; then
 fi
 APPLIED_STATE="$(sha256sum publish.py config/sources.json 2>/dev/null)"
 
-# Put publish.py + sources.json back, and move this run's drafts out of
-# applied/ into rolled_back/ (not back into pending_profiles/, where next
-# month's loop would apply them again unseen).
+# Put publish.py + sources.json back. Explicit return value (design 6.1):
+#   0 = both files restored and read back equal to the backup; the drafts of
+#       this run move out of applied/ into rolled_back/ (not back into
+#       pending_profiles/, where next month's loop would apply them again).
+#   1 = refused to overwrite another writer's change, or only half restored:
+#       SERIOUS "RESTORE FAILED", drafts stay where they are, BACKUP_DIR is
+#       kept, and the caller must not republish.
 restore_profiles() {
-  local why="$1" fid restored=1
+  local why="$1" fid
   if [[ "$(sha256sum publish.py config/sources.json 2>/dev/null)" != "$APPLIED_STATE" ]]; then
     # Someone else (auto-promote, a person) wrote these files after the apply:
     # copying the backup over them would delete that work.
-    restored=0
-    why="$why; publish.py/sources.json changed by another writer meanwhile, not overwritten"
-  else
-    cp -p "$BACKUP_DIR/publish.py" publish.py && cp -p "$BACKUP_DIR/sources.json" config/sources.json \
-      || restored=0
+    SERIOUS+=("RESTORE FAILED after $why: publish.py/sources.json changed by another writer meanwhile, not overwritten; check by hand (copy in $BACKUP_DIR)")
+    echo "[profile-refresh] RESTORE FAILED after $why; another writer changed the files, copy kept in $BACKUP_DIR"
+    return 1
+  fi
+  if ! { cp -p "$BACKUP_DIR/publish.py" publish.py \
+         && cp -p "$BACKUP_DIR/sources.json" config/sources.json \
+         && cmp -s "$BACKUP_DIR/publish.py" publish.py \
+         && cmp -s "$BACKUP_DIR/sources.json" config/sources.json; }; then
+    SERIOUS+=("RESTORE FAILED after $why: publish.py/sources.json not fully restored; check by hand (copy in $BACKUP_DIR)")
+    echo "[profile-refresh] RESTORE FAILED after $why; copy kept in $BACKUP_DIR"
+    return 1
   fi
   mkdir -p pending_profiles/rolled_back
   for fid in ${APPLIED[@]+"${APPLIED[@]}"}; do
@@ -201,54 +211,80 @@ restore_profiles() {
     FLAGGED+=("$fid (rolled back: $why)")
   done
   APPLIED=()
-  if [[ $restored -eq 1 ]]; then
-    echo "[profile-refresh] rolled back ($why): publish.py + sources.json restored"
-  else
-    FLAGGED+=("RESTORE FAILED after $why: check publish.py/sources.json by hand (copy in $BACKUP_DIR)")
-    echo "[profile-refresh] RESTORE FAILED after $why; copy kept in $BACKUP_DIR"
+  echo "[profile-refresh] rolled back ($why): publish.py + sources.json restored"
+  return 0
+}
+
+# Pathspec: commit these two files only, never whatever else is staged (no
+# separate `git add`: a failed commit left sources.json staged, and the next
+# month refused to start). Push only when this commit is the one thing ahead
+# of the remote: a bare push carried any older local commit along with it.
+commit_refresh() {
+  if git diff --quiet HEAD -- publish.py config/sources.json; then
+    FLAGGED+=("applied drafts changed nothing in publish.py/sources.json; nothing committed")
+  elif ! git commit -q -m "chore(profiles): monthly AUM/event refresh ($(date -u +%Y-%m-%d))" \
+         -- publish.py config/sources.json; then
+    SERIOUS+=("commit of the applied refresh failed: publish.py/sources.json changed but not committed")
+  elif [[ "$(git rev-list --count '@{u}..HEAD' 2>/dev/null)" != "1" ]]; then
+    SERIOUS+=("refresh committed locally but NOT pushed: other unpushed commits are ahead of the remote")
+  elif ! git push -q; then
+    SERIOUS+=("refresh committed locally but the push failed")
   fi
 }
 
 # 3) for real runs that applied something: tests, publish, commit, push.
+# publish.py exit codes (design 2.6) -- first publish:
+#   0 commit, BACKUP_DIR removed.
+#   4 (pre-check failed, C untouched): the only code that rolls back and
+#     republishes the old config; the republish code decides the rest below.
+#   5, 2 (nothing written), 6, signal (>=128), unknown (incl. 1, 3): keep
+#     config, BACKUP_DIR and drafts, no commit, SERIOUS; a person decides.
+#   7 (page live, record missing): commit the config, SERIOUS, keep BACKUP_DIR.
+# Republish after a rollback: 0 FLAGGED rolled back (BACKUP_DIR removed);
+#   4 / 5 / 2,6,7,signal,unknown SERIOUS, BACKUP_DIR kept. Always exit 1.
+KEEP_BACKUP=0
 if [[ "$ALERT_ONLY" != "1" && ${#APPLIED[@]} -gt 0 ]]; then
   python3 -m pytest tests/ -q -x -p no:cacheprovider >>"$TEST_LOG" 2>&1
   test_rc=$?
   if [[ $test_rc -ne 0 ]]; then
     restore_profiles "tests failed (pytest rc=$test_rc)"
+    restore_rc=$?
+    [[ $restore_rc -ne 0 ]] && KEEP_BACKUP=1
   else
     python3 publish.py >>logs/profile-refresh.log 2>&1
     publish_rc=$?
-    # 3 = page written, docs-site sync failed: the page is fine, keep going.
-    if [[ $publish_rc -ne 0 && $publish_rc -ne 3 ]]; then
-      restore_profiles "publish.py exit $publish_rc"
-      python3 publish.py >>logs/profile-refresh.log 2>&1
-      republish_rc=$?
-      if [[ $republish_rc -eq 3 ]]; then
-        FLAGGED+=("restored page republished, but its docs-site copy failed to sync")
-      elif [[ $republish_rc -ne 0 ]]; then
-        SERIOUS+=("republishing the restored page failed too (exit $republish_rc): see logs/profile-refresh.log")
-      fi
-    else
-      [[ $publish_rc -eq 3 ]] && FLAGGED+=("page published, but the docs-site copy failed to sync (publish.py exit 3): see logs/profile-refresh.log")
-      # pathspec: commit these two files only, never whatever else is staged
-      # (no separate `git add`: a failed commit left sources.json staged, and
-      # the next month refused to start). Push only when this commit is the
-      # one thing ahead of the remote: a bare push carried any older local
-      # commit along with it.
-      if git diff --quiet HEAD -- publish.py config/sources.json; then
-        FLAGGED+=("applied drafts changed nothing in publish.py/sources.json; nothing committed")
-      elif ! git commit -q -m "chore(profiles): monthly AUM/event refresh ($(date -u +%Y-%m-%d))" \
-             -- publish.py config/sources.json; then
-        SERIOUS+=("commit of the applied refresh failed: publish.py/sources.json changed but not committed")
-      elif [[ "$(git rev-list --count '@{u}..HEAD' 2>/dev/null)" != "1" ]]; then
-        SERIOUS+=("refresh committed locally but NOT pushed: other unpushed commits are ahead of the remote")
-      elif ! git push -q; then
-        SERIOUS+=("refresh committed locally but the push failed")
-      fi
-    fi
+    case $publish_rc in
+      0) commit_refresh ;;
+      4)
+        restore_profiles "publish.py exit 4 (pre-check failed)"
+        restore_rc=$?
+        if [[ $restore_rc -ne 0 ]]; then
+          KEEP_BACKUP=1
+        else
+          python3 publish.py >>logs/profile-refresh.log 2>&1
+          republish_rc=$?
+          case $republish_rc in
+            0) FLAGGED+=("rolled back，旧配置已重发 (old config republished)") ;;
+            4) SERIOUS+=("旧配置也过不了预检 (republishing the old config also failed the pre-check, exit 4): see logs/profile-refresh.log"); KEEP_BACKUP=1 ;;
+            5) SERIOUS+=("重发未写 (republish of the old config wrote nothing, exit 5): see logs/profile-refresh.log"); KEEP_BACKUP=1 ;;
+            *) SERIOUS+=("重发失败 (republishing the old config failed, exit $republish_rc): C 待处置, live page state needs a person, see logs/profile-refresh.log"); KEEP_BACKUP=1 ;;
+          esac
+        fi
+        ;;
+      5|2)
+        SERIOUS+=("页面未写，配置保留待人工判定 (page not written, publish.py exit $publish_rc): see logs/profile-refresh.log")
+        KEEP_BACKUP=1 ;;
+      7)
+        SERIOUS+=("页面已发，记录失败 (page published, record failed, publish.py exit 7): see logs/profile-refresh.log")
+        KEEP_BACKUP=1
+        commit_refresh ;;
+      *)
+        SERIOUS+=("C 待处置 (live page state pending a person, publish.py exit $publish_rc), config kept: see logs/profile-refresh.log")
+        KEEP_BACKUP=1 ;;
+    esac
   fi
 fi
-if [[ "${FLAGGED[*]-}" != *"RESTORE FAILED"* ]]; then
+if [[ $KEEP_BACKUP -eq 0 ]]; then
   rm -rf "$BACKUP_DIR"
 fi
 
@@ -269,7 +305,6 @@ python3 scripts/send_refresh_summary.py \
   --alert-only "$ALERT_ONLY" >>logs/profile-refresh.log 2>&1 || echo "[profile-refresh] summary email WARN (not sent)"
 
 echo "[profile-refresh] done: applied=${#APPLIED[@]} flagged=${#FLAGGED[@]} alert_only=$ALERT_ONLY"
-if [[ ${#SERIOUS[@]} -gt 0 || $AGENT_TOUCHED -eq 1 || "${FLAGGED[*]-}" == *"RESTORE FAILED"* \
-      || "${FLAGGED[*]-}" == *"rolled back"* ]]; then
+if [[ ${#SERIOUS[@]} -gt 0 || $AGENT_TOUCHED -eq 1 || "${FLAGGED[*]-}" == *"rolled back"* ]]; then
   exit 1
 fi

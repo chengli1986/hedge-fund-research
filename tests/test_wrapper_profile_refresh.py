@@ -39,8 +39,24 @@ def generate_html(articles):
 if __name__ == "__main__":
     import os, sys
     generate_html([])
+    import glob
+    if os.environ.get("FAKE_PUBLISH_TOUCH"):          # another writer, mid-run
+        open("config/sources.json", "a").write("\\n")
+    if os.environ.get("FAKE_PUBLISH_BREAK_BACKUP"):   # one backup file unusable
+        for f in glob.glob("logs/profile-refresh-backup.*/sources.json"):
+            os.remove(f)
+    if os.environ.get("FAKE_PUBLISH_WARN"):
+        print(os.environ["FAKE_PUBLISH_WARN"], file=sys.stderr)
     print("published")
-    sys.exit(int(os.environ.get("FAKE_PUBLISH_RC", "0")))
+    rc = int(os.environ.get("FAKE_PUBLISH_RC", "0"))
+    seq = os.environ.get("FAKE_PUBLISH_RCS")           # "4,0": first, second call
+    if seq:
+        counter = os.environ["FAKE_PUBLISH_COUNTER"]
+        n = int(open(counter).read()) if os.path.exists(counter) else 0
+        open(counter, "w").write(str(n + 1))
+        rcs = seq.split(",")
+        rc = int(rcs[min(n, len(rcs) - 1)])
+    sys.exit(rc)
 '''
 
 SOURCES = {"sources": [{"id": "kkr", "description": "Global alternatives leader (~$758B AUM)."}],
@@ -247,12 +263,134 @@ def test_a_rollback_does_not_overwrite_another_writer(tmp_path):
     assert "another writer" in _summary(repo)["flagged"]
 
 
-def test_a_failed_docs_site_sync_is_reported(tmp_path):
+def test_a_publish_exit_3_is_an_unknown_code_not_a_docs_sync_note(tmp_path):
+    """The docs-site sync is gone, so 3 is no longer "page fine, keep going"."""
     repo, env = _sandbox(tmp_path, tests_pass=True)
     env["FAKE_PUBLISH_RC"] = "3"
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert _run(repo, env).returncode == 1
+    assert _git(repo, "rev-parse", "HEAD").strip() == head
+
+
+# -- design 6.1: first-publish and republish exit-code tables (G-11) ----------
+
+ORIG_PUBLISH = PUBLISH
+FIRST_KEEP = [5, 2, 6, 1, 3, 9, 143]     # not 0, 4, 7: keep the scene, no commit
+
+
+def _counted(tmp_path, env, rcs):
+    env["FAKE_PUBLISH_RCS"] = ",".join(str(c) for c in rcs)
+    env["FAKE_PUBLISH_COUNTER"] = str(tmp_path / "pubcount")
+
+
+def _calls(tmp_path):
+    f = tmp_path / "pubcount"
+    return int(f.read_text()) if f.exists() else 0
+
+
+def _backup(repo):
+    return list((repo / "logs").glob("profile-refresh-backup.*"))
+
+
+def _draft_in(repo, where):
+    return (repo / "pending_profiles" / where / "kkr.refresh.json").exists()
+
+
+def _applied_content(repo):
+    return '"aum": "~$800B"' in (repo / "publish.py").read_text()
+
+
+def test_g11_first_0_commits_and_cleans_up(tmp_path):
+    repo, env = _sandbox(tmp_path, tests_pass=True)
+    _counted(tmp_path, env, [0])
     assert _run(repo, env).returncode == 0
-    s = _summary(repo)
-    assert s["applied"].strip() == "kkr" and "docs-site copy failed" in s["flagged"]
+    assert _calls(tmp_path) == 1 and not _backup(repo)
+    assert _git(repo, "rev-parse", "origin/main").strip() == _git(repo, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("first", FIRST_KEEP)
+def test_g11_first_5_2_6_signal_unknown_keep_the_scene(tmp_path, first):
+    repo, env = _sandbox(tmp_path, tests_pass=True)
+    _counted(tmp_path, env, [first, 0])
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert _run(repo, env).returncode == 1
+    assert _calls(tmp_path) == 1, "no republish"
+    assert _git(repo, "rev-parse", "HEAD").strip() == head, "nothing committed"
+    assert _applied_content(repo), "config must NOT be rolled back"
+    assert _backup(repo), "BACKUP_DIR must stay"
+    assert _draft_in(repo, "applied") and not _draft_in(repo, "rolled_back")
+    flagged = _summary(repo)["flagged"]
+    assert {5: "未写", 2: "未写"}.get(first, "待处置") in flagged
+    assert "rolled back" not in flagged
+
+
+def test_g11_first_7_commits_and_alerts_but_keeps_the_scene(tmp_path):
+    repo, env = _sandbox(tmp_path, tests_pass=True)
+    _counted(tmp_path, env, [7, 0])
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert _run(repo, env).returncode == 1
+    assert _calls(tmp_path) == 1
+    assert _git(repo, "rev-parse", "HEAD~1").strip() == head, "page is live: commit the config"
+    assert _applied_content(repo)
+    assert "页面已发，记录失败" in _summary(repo)["flagged"]
+    assert _backup(repo)
+    assert not _draft_in(repo, "rolled_back")
+
+
+@pytest.mark.parametrize("second", [0, 4, 5, 2, 6, 7, 1, 3, 143])
+def test_g11_first_4_then_every_republish_code(tmp_path, second):
+    repo, env = _sandbox(tmp_path, tests_pass=True)
+    _counted(tmp_path, env, [4, second])
+    before = ((repo / "publish.py").read_bytes(), (repo / "config" / "sources.json").read_bytes())
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    r = _run(repo, env)
+    assert r.returncode == 1, "every rollback ends in exit 1"
+    assert _calls(tmp_path) == 2
+    assert ((repo / "publish.py").read_bytes(), (repo / "config" / "sources.json").read_bytes()) == before
+    assert _git(repo, "rev-parse", "HEAD").strip() == head, "nothing committed"
+    assert _draft_in(repo, "rolled_back") and not _draft_in(repo, "applied")
+    flagged = _summary(repo)["flagged"]
+    if second == 0:
+        assert "旧配置已重发" in flagged and not _backup(repo)
+    else:
+        assert _backup(repo)
+        expect = {4: "旧配置也过不了预检", 5: "重发未写"}.get(second, f"exit {second}")
+        assert expect in flagged, flagged
+
+
+@pytest.mark.parametrize("how", ["another_writer", "half_restored"])
+def test_g11_a_restore_that_returns_1_does_not_republish_or_move_drafts(tmp_path, how):
+    repo, env = _sandbox(tmp_path, tests_pass=True)
+    _counted(tmp_path, env, [4, 0])
+    env["FAKE_PUBLISH_TOUCH" if how == "another_writer" else "FAKE_PUBLISH_BREAK_BACKUP"] = "1"
+    assert _run(repo, env).returncode == 1
+    assert _calls(tmp_path) == 1, "no republish after a failed restore"
+    assert _draft_in(repo, "applied") and not _draft_in(repo, "rolled_back")
+    assert _backup(repo)
+    assert "RESTORE FAILED" in _summary(repo)["flagged"]
+    assert "rolled back" not in _summary(repo)["flagged"].replace("RESTORE FAILED", "")
+
+
+def test_g11_pytest_failure_with_a_failed_restore_leaves_the_drafts(tmp_path):
+    gate = ("from pathlib import Path\n"
+            "def test_gate():\n"
+            "    p = Path(__file__).resolve().parent.parent / 'publish.py'\n"
+            "    p.write_text(p.read_text() + '# written by another job\\n')\n"
+            "    assert False\n")
+    repo, env = _sandbox(tmp_path, tests_pass=False, gate=gate)
+    assert _run(repo, env).returncode == 1
+    assert _draft_in(repo, "applied") and not _draft_in(repo, "rolled_back")
+    assert _backup(repo) and "RESTORE FAILED" in _summary(repo)["flagged"]
+
+
+def test_g19_exit_0_with_a_warn_is_a_success_and_the_warn_is_logged(tmp_path):
+    repo, env = _sandbox(tmp_path, tests_pass=True)
+    env["FAKE_PUBLISH_WARN"] = "WARN: published; resolve log awaiting closure"
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    assert _run(repo, env).returncode == 0
+    assert _git(repo, "rev-parse", "HEAD~1").strip() == head
+    assert "awaiting closure" in (repo / "logs" / "profile-refresh.log").read_text()
+    assert not _backup(repo)
 
 
 def test_uncommitted_edits_in_the_two_files_stop_the_run(tmp_path):
