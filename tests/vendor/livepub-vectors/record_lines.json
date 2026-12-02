@@ -1,0 +1,23 @@
+{
+ "doc": "记录行里 archive 字段形状（publish 第 13 步结果）；action ∈ written|kept|skipped",
+ "cases": [
+  {
+   "archive": {
+    "ok": true,
+    "date": "2026-12-01",
+    "action": "written",
+    "warn": []
+   }
+  },
+  {
+   "archive": {
+    "ok": true,
+    "date": "2026-12-01",
+    "action": "kept",
+    "warn": [
+     "边车缺失，保留原归档"
+    ]
+   }
+  }
+ ]
+}

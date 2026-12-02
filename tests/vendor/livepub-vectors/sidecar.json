@@ -1,0 +1,29 @@
+{
+ "doc": "边车 JSON 字段；gz_sha256 = sha256(gz_text 的 UTF-8 字节)；写出格式 sort_keys、indent=1、ASCII、结尾换行",
+ "cases": [
+  {
+   "run_id": "20261130T030000Z-1-aaaaaa",
+   "resolve_id": null,
+   "ts_utc": "2026-11-30T03:00:00.000000Z",
+   "gz_text": "archive-bytes-1",
+   "expect": {
+    "run_id": "20261130T030000Z-1-aaaaaa",
+    "resolve_id": null,
+    "ts_utc": "2026-11-30T03:00:00.000000Z",
+    "gz_sha256": "54f7a3392e92e01b823220bacbf2ae68ed01f80897606669000c019e475e0599"
+   }
+  },
+  {
+   "run_id": null,
+   "resolve_id": "20261130T040000Z-2-bbbbbb",
+   "ts_utc": "2026-11-30T04:00:00.000000Z",
+   "gz_text": "archive-bytes-2",
+   "expect": {
+    "run_id": null,
+    "resolve_id": "20261130T040000Z-2-bbbbbb",
+    "ts_utc": "2026-11-30T04:00:00.000000Z",
+    "gz_sha256": "77232c06b8552b93ba4ff136402eb07abe5d581ba27df1d15823506b670894d5"
+   }
+  }
+ ]
+}
