@@ -52,7 +52,12 @@ REQUIRED_KEYS = {"type", "fetch", "card", "link", "title", "url", "feed", "endpo
                  "items", "date", "wait_selector"}
 # Knobs that describe the shape of a page. The two-user rule is about these:
 # one user means the template grew a branch for one site.
-SHAPE_KNOBS = {"path_prefix", "date_attr", "date_separator", "wait_until", "sort"}
+# scroll_steps (2026-11-16, troweprice lazy-loads its tiles) is here for the
+# same reason wait_until is: how the page has to be coaxed into rendering is
+# part of its shape. It has one user, so the census reports it until a second
+# site needs it or troweprice leaves the template.
+SHAPE_KNOBS = {"path_prefix", "date_attr", "date_separator", "wait_until", "sort",
+               "scroll_steps"}
 # Counted, never flagged: date_part is a mode of date_separator, params is
 # what to ask the endpoint for, categories is which items of a feed we want.
 # None of them is a branch for one site's layout.

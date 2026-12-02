@@ -152,6 +152,12 @@ class TestAgainstTheRealConfig:
         out = tc.census(json.loads((REPO / "config" / "sources.json").read_text())["sources"])
         assert out["unclassified"] == []
 
+    def test_every_knob_in_the_real_config_is_classified(self):
+        """scroll_steps went in on 2026-11-16 and nothing noticed until the
+        monthly run two weeks later; the suite is where it should fail."""
+        out = tc.census(json.loads((REPO / "config" / "sources.json").read_text())["sources"])
+        assert [t for t in out["triggers"] if t["kind"] == "unclassified_knob"] == []
+
     def test_the_real_config_has_no_unknown_shape(self):
         out = tc.census(json.loads((REPO / "config" / "sources.json").read_text())["sources"])
         assert [t for t in out["triggers"] if t["kind"] == "unknown_shape"] == []
