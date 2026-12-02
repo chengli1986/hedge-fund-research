@@ -118,6 +118,35 @@ def _under(p: str, root: Path) -> bool:
     return False
 
 
+PROD_HOME = Path("/home/ubuntu")
+
+
+def protected_roots(env: Mapping[str, str] | None = None) -> list[Path]:
+    """预览/裸写绝不能落进的目录：C、A、状态目录（生产三处；有 PUBLISH_SH_TEST_ROOT 时再加 <根>/live 整棵）。
+    不读 pin、不 import 固定版本，任何入口（含 publish_html）都能调用。"""
+    env = os.environ if env is None else env
+    out = [PROD_SITE_ROOT, PROD_HOME / "docs-site", PROD_HOME / ".local" / "state"]
+    tr = env.get("PUBLISH_SH_TEST_ROOT", "")
+    if tr and os.path.isabs(tr):
+        out.append(Path(tr) / "live")
+    return out
+
+
+def target_paths(body_path: Path | str) -> list[str]:
+    """正文与 .gz 的请求路径（abspath，词法）与实际解析路径（对原始输入 realpath，与写入端完全相同的算法）。"""
+    raw = os.fspath(body_path)
+    gz_raw = raw + ".gz"
+    return [os.path.abspath(raw), os.path.realpath(raw), os.path.abspath(gz_raw), os.path.realpath(gz_raw)]
+
+
+def check_not_protected(paths: list[str], env: Mapping[str, str] | None = None) -> None:
+    """任一路径（请求或解析后）落在受保护目录下 → RefuseError。"""
+    for p in paths:
+        for root in protected_roots(env):
+            if _under(p, root):
+                raise RefuseError(f"预览/裸写目标 {p} 落在受保护目录 {root} 下（C、A、状态目录只能经 live_publish 写）")
+
+
 def is_live_target(mode: Mode, page: str, body_path: Path | str) -> bool:
     """预览与生产的判定（设计 §6.1「预览判定」、G-15）。取正文与 .gz 的请求路径和 realpath 共 4 个：
     任一落在 C 根（生产模式＝/var/www/overview；测试模式＝<根>/live/C）下 → 生产：必须恰好是本入口那张实时页的
@@ -125,24 +154,24 @@ def is_live_target(mode: Mode, page: str, body_path: Path | str) -> bool:
     测试模式下任一路径落在真生产根下 → 2（测试绝不写生产）。"""
     if page not in GMIA_PAGES:
         raise RefuseError(f"{page!r} 不是 GMIA 实时页")
-    body_req = os.path.abspath(str(body_path))
-    gz_req = body_req + ".gz"
-    paths = [body_req, os.path.realpath(body_req), gz_req, os.path.realpath(gz_req)]
+    paths = target_paths(body_path)
+    body_req = paths[0]
     if mode.test and any(_under(p, PROD_SITE_ROOT) for p in paths):
         raise RefuseError(f"测试模式下目标落在生产根 {PROD_SITE_ROOT}：拒绝（{body_req}）")
     dep = deploy_root(mode)
     if not any(_under(p, dep) for p in paths):
+        check_not_protected(paths, mode.env)        # 预览：A、状态目录（及测试根整棵）也不许
         return False
     want = str(dep / page)
     if os.path.realpath(dep) != str(dep) or os.path.islink(dep):
         raise RefuseError(f"C 根 {dep} 经过符号链接")
-    if body_req != want:
-        raise RefuseError(f"生产根下只能写本入口的固定目标 {want}（请求 {body_req}）")
     for p in (want, want + ".gz"):
         if os.path.islink(p):
             raise RefuseError(f"目标 {p} 是链接")
         if os.path.realpath(p) != p:
             raise RefuseError(f"目标 {p} 解析后不在原处（{os.path.realpath(p)}）")
+    if body_req != want or paths[1] != want:
+        raise RefuseError(f"生产根下只能写本入口的固定目标 {want}（请求 {body_req}，解析为 {paths[1]}）")
     return True
 
 

@@ -2166,8 +2166,14 @@ def publish_html(output_file: Path, html_content: str) -> Path:
     Temp names are now registered before writing, and the old pair is kept
     until both renames succeed; if the second fails, the first is put back.
     """
-    output_file.parent.mkdir(parents=True, exist_ok=True)
+    # live-pages P2a（Codex r1 B1）：这是预览/裸写入口，绝不能落进 C、A、状态目录。检查用的解析路径与下面
+    # 实际写入用的 os.path.realpath(target) 是同一算法、同一原始输入；目录是否存在、链接在哪都不影响一致性。
+    import live_gate
     gzip_path = output_file.with_suffix(output_file.suffix + ".gz")
+    live_gate.check_not_protected([os.path.abspath(output_file), os.path.realpath(output_file),
+                                   os.path.abspath(gzip_path), os.path.realpath(gzip_path)])
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    live_gate.check_not_protected([os.path.realpath(output_file), os.path.realpath(gzip_path)])
 
     def write_gz(path: Path) -> None:
         with gzip.open(path, "wt", encoding="utf-8") as f:
@@ -2183,6 +2189,10 @@ def publish_html(output_file: Path, html_content: str) -> Path:
             staged.append((tmp, real))
             write(tmp)
             os.chmod(tmp, PUBLISHED_MODE)    # a 0600 temp file would be unreadable to nginx
+        for tmp, real in staged:      # 换入前再核一次：解析结果没变、仍不在受保护目录（防中途换链接）
+            if Path(os.path.realpath(real.parent / real.name)) != real:
+                raise OSError(f"{real} 的解析结果在写入期间变了，放弃")
+        live_gate.check_not_protected([str(r) for _, r in staged])
         for _, real in staged:
             if real.exists():
                 old = real.with_name(f".{real.name}.old{os.getpid()}")
@@ -2262,6 +2272,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     live_publish.add_admin_args(parser)
     args = parser.parse_args(argv)
+    bad = live_publish.admin_args_problem(args, other_output=args.output is not None)
+    if bad:
+        print(f"REFUSE: {bad}", file=sys.stderr)
+        return 2
     if live_publish.admin_requested(args):     # 管理命令：不生成页面、不跑预检；页面由入口决定
         return live_publish.run_admin(args, OUTPUT_FILE.name, live_publish.WAIT_PUBLISH)
     try:

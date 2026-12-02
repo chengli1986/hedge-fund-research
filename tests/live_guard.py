@@ -5,9 +5,11 @@ chmod/chown/truncate/utime、shutil.* 的目标解析后落在下列生产路径
 本进程内拦截，不受生产定时任务并发写的干扰；子进程靠 PUBLISH_SH_TEST_ROOT 继承进测试模式（GMIA 新代码
 在测试模式只写测试根）。
 
-~/hedge-fund-research（生产检出）只在本次测试不是从它里面跑时才拦：每晚 gmia-nightly-test、每月
-profile-refresh 就在生产检出里跑 pytest，那时 pytest 自己要写 .pytest_cache、__pycache__，检出里的数据目录
-由 conftest 原有的指纹守卫（_no_production_writes）管。
+~/hedge-fund-research（生产检出）一律受保护（含跟踪文件与 .git）。每晚 gmia-nightly-test、每月 profile-refresh
+就在生产检出里跑 pytest，所以只放开路径里含 __pycache__ 或 .pytest_cache 的写（pytest 与 import 自己的缓存）。
+GMIA_LIVE_GUARD_PROD_CHECKOUT 可再加一个「生产检出」（只增不减，供自测用合成检出复现月度命令）。
+目录 fd 形式的写（os.rename(..., src_dir_fd=…) 等）按 /proc/self/fd 解析后再判。open 事件不带 dir_fd，
+相对路径按 cwd 解析——这是审计钩子的已知局限，子进程与 dir_fd 的 open 靠测试模式（PUBLISH_SH_TEST_ROOT）约束。
 """
 from __future__ import annotations
 
@@ -23,14 +25,17 @@ class ProductionWriteBlocked(RuntimeError):
     pass
 
 
-def blocked_roots() -> list[str]:
-    roots = [Path("/var/www/overview"), HOME / "docs-site", HOME / ".local" / "state",
-             HOME / ".local" / "lib" / "livepub"]
-    prod_checkout = HOME / "hedge-fund-research"
-    if os.path.realpath(REPO) != os.path.realpath(prod_checkout):
-        roots.append(prod_checkout)
+def checkout_roots() -> list[Path]:
+    out = [HOME / "hedge-fund-research"]
+    extra = os.environ.get("GMIA_LIVE_GUARD_PROD_CHECKOUT", "")
+    if extra and os.path.isabs(extra):
+        out.append(Path(extra))
+    return out
+
+
+def _both(paths) -> list[str]:
     out = []
-    for r in roots:
+    for r in paths:
         out.append(str(r))
         rp = os.path.realpath(r)
         if rp != str(r):
@@ -38,23 +43,40 @@ def blocked_roots() -> list[str]:
     return out
 
 
+def blocked_roots() -> list[str]:
+    return _both([Path("/var/www/overview"), HOME / "docs-site", HOME / ".local" / "state",
+                  HOME / ".local" / "lib" / "livepub"])
+
+
+_CACHE_PARTS = {"__pycache__", ".pytest_cache"}
+_DATA_DIRS = {"logs", "data", "content", "pending_profiles"}
+_CHECKOUTS: list[str] = []
+
+
 _BLOCKED: list[str] = []
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+# 事件 → [(路径参数下标, 对应 dir_fd 参数下标或 None)]（参数顺序见 CPython 审计事件表）
 _PATH_EVENTS = {
-    "os.rename": (0, 1), "os.replace": (0, 1), "os.remove": (0,), "os.mkdir": (0,), "os.rmdir": (0,),
-    "os.symlink": (1,), "os.link": (1,), "os.chmod": (0,), "os.chown": (0,), "os.truncate": (0,),
-    "os.utime": (0,), "shutil.rmtree": (0,), "shutil.copyfile": (0, 1), "shutil.copytree": (0, 1),
-    "shutil.move": (0, 1), "shutil.make_archive": (0,), "shutil.chown": (0,),
+    "os.rename": [(0, 2), (1, 3)], "os.replace": [(0, 2), (1, 3)], "os.remove": [(0, 1)],
+    "os.mkdir": [(0, 2)], "os.rmdir": [(0, 1)], "os.symlink": [(1, 2)], "os.link": [(1, 3)],
+    "os.chmod": [(0, 2)], "os.chown": [(0, 3)], "os.truncate": [(0, None)], "os.utime": [(0, 3)],
+    "shutil.rmtree": [(0, None)], "shutil.copyfile": [(1, None)], "shutil.copytree": [(1, None)],
+    "shutil.move": [(0, None), (1, None)], "shutil.make_archive": [(0, None)], "shutil.chown": [(0, None)],
 }
 
 
-def _hit(p) -> str | None:
+def _hit(p, dir_fd=None) -> str | None:
     if isinstance(p, int) or p is None:
         return None
     try:
         s = os.fsdecode(p)
     except Exception:  # noqa: BLE001
         return None
+    if isinstance(dir_fd, int) and dir_fd >= 0 and not os.path.isabs(s):
+        try:
+            s = os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), s)
+        except OSError:
+            return f"<dir_fd {dir_fd}>/{s}"          # 解析不了：按受保护处理（宁拦）
     a = os.path.abspath(s)
     cands = {a}
     try:
@@ -65,6 +87,13 @@ def _hit(p) -> str | None:
         for r in _BLOCKED:
             if c == r or c.startswith(r.rstrip("/") + "/"):
                 return c
+        for r in _CHECKOUTS:
+            if c == r or c.startswith(r.rstrip("/") + "/"):
+                rel = c[len(r.rstrip("/")) + 1:].split("/")
+                # 放开：pytest/import 缓存；以及检出里被 .gitignore、由 conftest 指纹守卫（_no_production_writes）
+                # 管的运行数据目录（logs/ data/ content/ pending_profiles/：写了会在会话末尾被判失败）
+                if not (_CACHE_PARTS & set(rel) or (rel and rel[0] in _DATA_DIRS)):
+                    return c
     return None
 
 
@@ -87,9 +116,9 @@ def _hook(event: str, args: tuple) -> None:
     idx = _PATH_EVENTS.get(event)
     if idx is None:
         return
-    for i in idx:
+    for i, j in idx:
         if i < len(args):
-            h = _hit(args[i])
+            h = _hit(args[i], args[j] if j is not None and j < len(args) else None)
             if h:
                 raise ProductionWriteBlocked(f"测试试图写生产路径（{event}）：{h}")
 
@@ -102,6 +131,7 @@ def install() -> None:
     if _INSTALLED:
         return
     _BLOCKED[:] = blocked_roots()
+    _CHECKOUTS[:] = _both(checkout_roots())
     sys.addaudithook(_hook)
     _INSTALLED = True
 

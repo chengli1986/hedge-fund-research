@@ -568,14 +568,15 @@ def main(argv: list[str] | None = None) -> int:
     import live_publish
     live_publish.add_admin_args(parser)
     args = parser.parse_args(argv)
+    bad = live_publish.admin_args_problem(args, other_output=bool(args.out is not None or args.json))
+    if bad:
+        print(f"REFUSE: {bad}", file=sys.stderr)
+        return 2
     if live_publish.admin_requested(args):     # 管理命令：不生成页面；页面固定为健康页
-        if args.out or args.json:
-            print("REFUSE: 管理命令不接受 --out/--json", file=sys.stderr)
-            return 2
         return live_publish.run_admin(args, OUTPUT_NAME, live_publish.WAIT_HEALTH)
 
-    health = build_health(**load_inputs(datetime.now(BJT)))
     if args.json:
+        health = build_health(**load_inputs(datetime.now(BJT)))
         print(json.dumps(health, ensure_ascii=False, indent=1))
         return exit_code(health)
 
@@ -588,8 +589,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"REFUSE: {e}", file=sys.stderr)
         return e.code
     out_dir = Path(args.out) if args.out else (live_gate.deploy_root(mode) if mode.test else DEPLOY_DIR)
-    source = live_publish.source_identity(BASE_DIR)
-    page = render_html(health)
+    source = live_publish.source_identity(BASE_DIR)          # 生成开始时取（Codex r1 D1）
+    try:
+        health = build_health(**load_inputs(datetime.now(BJT)))
+        page = render_html(health)
+    except Exception as e:  # noqa: BLE001 — 生成失败：页面没写，退 5（C 没动），与「已发布但输入陈旧」的 1 分开
+        print(f"ERROR: 健康页生成失败，没有写页面：{type(e).__name__}: {e}", file=sys.stderr)
+        return 5
     res = publish.publish_live(out_dir / OUTPUT_NAME, page, page=OUTPUT_NAME, wait_s=live_publish.WAIT_HEALTH,
                                source=source)
     for w in res.warn:                  # 0＋WARN 原样打印（G-10）

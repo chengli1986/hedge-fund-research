@@ -48,6 +48,7 @@ LIVE_MODE = 0o664
 WAIT_PUBLISH = 120.0     # 日报、月度（publish.py）
 WAIT_HEALTH = 20.0       # 健康页（publish_health.py）
 RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9a-f]{6}$")
+RID_RE = re.compile(r"^R[0-9]{8}T[0-9]{6}Z-[0-9]+-[0-9a-f]{6}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DONE_PHASES = frozenset({"done", "resolved"})
 OK_RESULTS = frozenset({"done", "baseline", "absent", "accepted", "restored"})
@@ -203,6 +204,37 @@ def c_pair(ctx: Ctx, page: str) -> tuple[bytes | None, bytes | None]:
     return ctx.fs.read_or_none(d / page, MAX_SRC * 4), ctx.fs.read_or_none(d / (page + ".gz"), MAX_SRC * 4)
 
 
+def stop_exists(sd: Path) -> bool:
+    """STOP 是否存在：不跟随链接（悬空链接也算存在，与 livestate 的 lstat 口径一致）；读不出 → 2（Codex r1 M9）。"""
+    try:
+        os.lstat(sd / "STOP")
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        raise RefuseError(f"STOP 读不出：{e}") from e
+
+
+def gz_equals(gz: bytes | None, body: bytes | None) -> bool:
+    """分块解压 .gz 与正文比较，解压长度一超过正文就停（Codex r1 D4：不整块解压，防解压炸弹）。"""
+    if gz is None or body is None:
+        return False
+    import io
+    pos = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(gz), mode="rb") as g:
+            while True:
+                chunk = g.read(1 << 20)
+                if not chunk:
+                    break
+                if pos + len(chunk) > len(body) or body[pos:pos + len(chunk)] != chunk:
+                    return False
+                pos += len(chunk)
+    except Exception:  # noqa: BLE001
+        return False
+    return pos == len(body)
+
+
 def pair_matches(ctx: Ctx, body: bytes | None, gz: bytes | None, html_sha: str | None, gz_sha: str | None) -> bool:
     if html_sha is None and gz_sha is None:
         return body is None and gz is None
@@ -210,10 +242,7 @@ def pair_matches(ctx: Ctx, body: bytes | None, gz: bytes | None, html_sha: str |
         return False
     if ctx.fs.sha256_bytes(body) != html_sha or ctx.fs.sha256_bytes(gz) != gz_sha:
         return False
-    try:
-        return gzip.decompress(gz) == body
-    except Exception:  # noqa: BLE001
-        return False
+    return gz_equals(gz, body)
 
 
 def try_stop(ctx: Ctx, sd: Path, why: str) -> bool:
@@ -407,7 +436,7 @@ def try_auto_close(ctx: Ctx, sd: Path, page: str, p: Path) -> bool:
         return False
     if not isinstance(log, dict) or log.get("phase") != "record_ok" or p.name != f"{log.get('run_id')}.json":
         return False
-    if (sd / "STOP").exists() or nonterminal_logs(ctx, sd, "resolve", frozenset({"done"})):
+    if stop_exists(sd) or nonterminal_logs(ctx, sd, "resolve", frozenset({"done"})):
         return False
     try:
         recs = read_records(ctx, sd)
@@ -417,12 +446,18 @@ def try_auto_close(ctx: Ctx, sd: Path, page: str, p: Path) -> bool:
     if len(mine) != 1:
         return False
     r = mine[0]
-    new = log.get("new") or {}
+    new = log.get("new") if isinstance(log.get("new"), dict) else {}
+    hx = re.compile(r"^[0-9a-f]{64}$")
+    # Codex r1 M9：本页合格的 done 记录，两摘要都是合法非空值，登记提交是 40 位 SHA，C 读回成对等于新版
+    if ctx.ls.record_line_problem(r, page) or log.get("page") != page \
+            or not all(isinstance(v, str) and hx.fullmatch(v) for v in (new.get("html"), new.get("gz"))) \
+            or not (isinstance(log.get("registry_commit"), str) and SHA_RE.fullmatch(log["registry_commit"])):
+        return False
     if (r.get("result"), r.get("html_sha256"), r.get("gz_sha256"), r.get("registry_commit")) != \
             ("done", new.get("html"), new.get("gz"), log.get("registry_commit")):
         return False
     body, gz = c_pair(ctx, page)
-    if not pair_matches(ctx, body, gz, new.get("html"), new.get("gz")):
+    if body is None or gz is None or not pair_matches(ctx, body, gz, new.get("html"), new.get("gz")):
         return False
     try:                       # 结案前重新 fsync 记录文件与 runs/（L-34）
         ctx.point("autoclose_fsync")
@@ -578,7 +613,7 @@ def publish(ctx: Ctx, run: Run, *, page: str, body: bytes, source_sha: str | Non
         if (sd / "runs" / f"{rid}.json").exists():
             raise NotWrittenError(f"运行 ID {rid} 已存在")
         try:
-            if (sd / "STOP").exists():
+            if stop_exists(sd):
                 raise PendingError("有 STOP（交给 --resolve-live）")
             orphans: list[Path] = []
             for p in nonterminal_logs(ctx, sd):
@@ -772,6 +807,31 @@ def save_baseline_bytes(ctx: Ctx, sd: Path, rid: str, page: str, body: bytes | N
     return str(hd)
 
 
+def _check_c_equals_preserved(ctx: Ctx, t: dict, page: str, sd: Path, body: bytes | None, gz: bytes | None) -> None:
+    """回退票下补底稿的前提：C 两件＝本票 preserved[页] 清单里的 C/<页>、C/<页>.gz（清单文件 sha256＝票里记的，
+    目录在本页状态目录 handover/rollback-* 下）。不成立 → 2。"""
+    pr = (t.get("preserved") or {}).get(page)
+    if not isinstance(pr, dict) or not isinstance(pr.get("dir"), str):
+        raise RefuseError(f"回退票 {t['tid']} 没有 {page} 的保全记录")
+    d = Path(pr["dir"])
+    if d.parent != sd / "handover" or not re.fullmatch(r"rollback-[0-9]{8}T[0-9]{6}Z", d.name):
+        raise RefuseError(f"保全目录 {d} 不在本页状态目录 handover/rollback-<UTC> 下")
+    try:
+        data = ctx.fs.read_regular(d / "SHA256SUMS")
+    except OSError as e:
+        raise RefuseError(f"保全清单读不出：{e}") from e
+    if ctx.fs.sha256_bytes(data) != pr.get("sha256sums"):
+        raise RefuseError("保全清单 sha256 与票里记的不符")
+    want = {}
+    for ln in data.decode("ascii", "replace").splitlines():
+        h, _, n = ln.partition("  ")
+        want[n] = h
+    for name, b in ((page, body), (page + ".gz", gz)):
+        got = "absent" if b is None else ctx.fs.sha256_bytes(b)
+        if want.get(f"C/{name}") != got:
+            raise RefuseError(f"C/{name} 与本票保全不一致：先按获批清单处置，不能补底稿")
+
+
 def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str | None, wait_s: float) -> int:
     """取底稿：把 C 当前成对的状态记成一行 baseline（或 absent）。不写 C。票下允许；没有票须 --consent。"""
     _check_target(ctx, page)
@@ -785,17 +845,46 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
         tks = live_gate.nonterminal_tickets(ctx.L, page)
         if not tks and not (consent or "").strip():
             raise RefuseError("没有交接票时 --baseline-live 须当次同意（--consent <说明>）")
+        rb = [t for t in tks if t.get("kind") == "rollback"]
+        if rb:          # Codex r1 M1：回退票下只给「原交接没做完底稿」的页补底稿，且 C 须等于本票保全
+            t = rb[0]
+            if t.get("stage") != "preserved" or t.get("disposal_closed"):
+                raise RefuseError(f"回退票 {t['tid']} 在 {t.get('stage')}（处置关闭={bool(t.get('disposal_closed'))}）："
+                                  f"只有 preserved 且未关闭处置时才能补底稿")
+        sd = sd_of(ctx, page)
         try:
-            sd = ensure_state_dir(ctx, page)
+            ctx.roots.verify_path(sd)
+            present = sorted(os.listdir(sd)) if os.path.lexists(sd) else []
+        except Exception as e:  # noqa: BLE001
+            raise RefuseError(f"状态目录读不出：{e}") from e
+        fresh = set(present) <= {"handover"}           # 首次建（回退票 preserve 只建过 handover/）
+        try:
+            sd = ensure_state_dir(ctx, page) if fresh else sd
         except OSError as e:
             raise RefuseError(f"状态目录建不了：{e}") from e
+        if not fresh:                                  # 既有状态：只核不建，缺件 → 2（不把「证据被删」当首次初始化）
+            verify_state_dir(ctx, sd)
+            if not os.path.lexists(sd / "records.jsonl"):
+                raise RefuseError("既有状态目录缺 records.jsonl（证据被删？）：不补建，交给人工")
         run.sd = sd
-        if (sd / "STOP").exists():
+        if stop_exists(sd):
             raise PendingError("有 STOP，--baseline-live 拒绝")
         bad = nonterminal_logs(ctx, sd) + nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
         if bad:
             raise PendingError(f"有非终态日志 {[x.name for x in bad]}，--baseline-live 拒绝")
-        read_records(ctx, sd)
+        recs = read_records(ctx, sd)
+        cur_b, cur_g = c_pair(ctx, page)
+        if rb:
+            if recs:
+                raise RefuseError("回退票下本页已有记录：C 偏离记录走获批 --resolve-live，不能补底稿")
+            _check_c_equals_preserved(ctx, rb[0], page, sd, cur_b, cur_g)
+        if recs:                                       # Codex r1 M1：已有记录时 C 须等于最近合格记录（漂移走 resolve）
+            last = recs[-1]
+            why = ctx.ls.record_line_problem(last, page)
+            want = (None, None) if (not why and last["result"] == "absent") else \
+                (_field(last, "html_sha256"), _field(last, "gz_sha256"))
+            if why or not pair_matches(ctx, cur_b, cur_g, *want):
+                raise PendingError("C 与最近记录不符（或最近记录不合格）：漂移走 --resolve-live --mismatch，不能用底稿覆盖")
         body, gz = c_pair(ctx, page)
         if body is None and gz is None:
             if not allow_absent:
@@ -803,7 +892,7 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
             result = "absent"
         else:
             try:
-                ok = body is not None and gz is not None and gzip.decompress(gz) == body
+                ok = gz_equals(gz, body)
             except Exception:  # noqa: BLE001
                 ok = False
             if not ok:
@@ -856,15 +945,30 @@ def _resolve_ticket_check(ctx: Ctx, page: str, tid: str | None, action: str, ide
         raise RefuseError(f"这次处置 {want} 不在票 {tid} 的获批清单里")
 
 
-def _records_tail(ctx: Ctx, sd: Path) -> tuple[bytes, int]:
-    b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+def _tail_cut(ctx: Ctx, b: bytes) -> int:
+    """记录文件「尾部损坏」的起点（Codex r1 M2）：末尾没有换行的残行，以及紧挨着它、以换行结尾却解析不了的末行，
+    都算尾部；返回最后一行可解析的完整行之后的偏移。中间的坏行不算尾部（交给人工）。"""
     cut = b.rfind(b"\n") + 1
-    return b[cut:], cut
+    while cut > 0:
+        start = b.rfind(b"\n", 0, cut - 1) + 1
+        try:
+            ctx.fs.loads(b[start:cut - 1])
+            break
+        except Exception:  # noqa: BLE001
+            cut = start
+    return cut
+
+
+def _records_tail(ctx: Ctx, sd: Path) -> tuple[bytes, int, bytes]:
+    """(尾部字节, 尾部起点偏移, 整个文件)。"""
+    b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+    cut = _tail_cut(ctx, b)
+    return b[cut:], cut, b
 
 
 def _parse_complete_lines(ctx: Ctx, sd: Path) -> list:
     b = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
-    b = b[: b.rfind(b"\n") + 1]
+    b = b[: _tail_cut(ctx, b)]
     out = []
     for ln in b.split(b"\n")[:-1] if b else []:
         try:
@@ -897,7 +1001,7 @@ def _read_backup_paired(ctx: Ctx, sd: Path, backup_id: str, page: str, err: type
     if b is None and g is None:
         return b, g
     try:
-        ok = b is not None and g is not None and gzip.decompress(g) == b
+        ok = gz_equals(g, b)
     except Exception:  # noqa: BLE001
         ok = False
     if not ok:
@@ -921,7 +1025,7 @@ def _check_action_post(ctx: Ctx, page: str, action: str) -> None:
     body, gz = c_pair(ctx, page)
     if action == "accept":
         try:
-            ok = body is not None and gz is not None and gzip.decompress(gz) == body
+            ok = gz_equals(gz, body)
         except Exception:  # noqa: BLE001
             ok = False
         if not ok:
@@ -978,12 +1082,16 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
         pend0 = nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
         rid = "R" + new_run_id(now)
         if len(pend0) == 1:
+            # Codex r1 M3：采信日志里的 RID 之前核格式、实际文件名、页面；不合格 → 保留现场 6
             try:
-                got = read_log(ctx, pend0[0]).get("rid")
-                if isinstance(got, str) and got:
-                    rid = got
+                lg = read_log(ctx, pend0[0])
             except Exception:  # noqa: BLE001
-                pass
+                lg = None
+            got = lg.get("rid") if isinstance(lg, dict) else None
+            if not (isinstance(got, str) and RID_RE.fullmatch(got) and pend0[0].name == f"{got}.json"
+                    and lg.get("page") == page):
+                raise PendingError(f"未完成的处置日志 {pend0[0].name} 不合格（RID、文件名或页面不符）：保留现场，人工处理")
+            rid = got
         run.run_id = rid
         write_holder(ctx, rid, f"resolve {page}")
         ident = _backup_identity(ctx, sd, backup_id)
@@ -1006,7 +1114,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                     raise PendingError(f"处置 {rid}：原运行日志不再可用（{e}）：停，保留现场") from e
         else:
             old_b, old_g = c_pair(ctx, page)
-            tail, _cut = _records_tail(ctx, sd)
+            tail, cut0, whole = _records_tail(ctx, sd)
             evidence: dict = {"c_now": {"html": None if old_b is None else ctx.fs.sha256_bytes(old_b),
                                         "gz": None if old_g is None else ctx.fs.sha256_bytes(old_g)}}
             if mismatch:
@@ -1016,8 +1124,10 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 last = recs_ok[-1] if recs_ok else None
                 want = (None, None) if (last is None or last["result"] == "absent") else \
                     (last.get("html_sha256"), last.get("gz_sha256"))
-                if bad_last is None and last is not None and pair_matches(ctx, old_b, old_g, *want):
-                    raise RefuseError("现场重做第 5 步比对：C 与最近记录一致，没有不符可处置")
+                if bad_last is None and not tail and last is not None and pair_matches(ctx, old_b, old_g, *want):
+                    raise RefuseError("现场重做第 5 步比对：C 与最近记录一致、记录尾部完好，没有不符可处置")
+                if tail:
+                    evidence["record_tail_damaged"] = len(tail)
                 evidence["last_record"] = None if last is None else (last.get("run_id") or last.get("resolve_id"))
                 if bad_last:
                     evidence["bad_last_record"] = bad_last
@@ -1028,7 +1138,8 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
             _check_action_pre(ctx, sd, page, action, backup_id)
             log = {"v": 1, "rid": rid, "page": page, "mode": "mismatch" if mismatch else "run",
                    "run_id": run_arg, "action": action, "backup": ident, "ticket": ticket_id,
-                   "consent": consent, "evidence": evidence, "tail_copy_hex": tail.hex(),
+                   "consent": consent, "evidence": evidence, "tail_copy_hex": tail.hex(), "tail_offset": cut0,
+                   "tail_prefix_sha256": ctx.fs.sha256_bytes(whole[:cut0]),
                    "phase": "intent", "phase_at": ctx.fs.iso(now), "started_utc": ctx.fs.iso(now)}
             # 1 持久化处置意图
             try:
@@ -1037,6 +1148,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
             except OSError as e:
                 raise NotWrittenError(f"处置意图没写成：{e}") from e
         run.run_id = rid
+        run.after_intent = True        # Codex r1 M4：处置意图已持久，之后 C 可能被改，未分类异常一律 6
         ctx.point("resolve_after_intent")
         rpath = sd / "resolve" / f"{rid}.json"
 
@@ -1046,7 +1158,19 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
             ctx.fs.atomic_write_json(rpath, log)
         try:
             # 2 截掉记录尾部残行
-            tail, cut = _records_tail(ctx, sd)
+            tail, cut, whole = _records_tail(ctx, sd)
+            if log["phase"] == "intent" and "tail_offset" in log:
+                # Codex r1 M2：只截意图里保全过的那段尾部；前缀或尾部在意图之后变了 → 不截，保留现场
+                off = log["tail_offset"]
+                saved = bytes.fromhex(log.get("tail_copy_hex") or "")
+                if not isinstance(off, int) or ctx.fs.sha256_bytes(whole[:off]) != log.get("tail_prefix_sha256"):
+                    raise PendingError(f"处置 {rid}：记录文件前缀在意图之后变了：停，保留现场")
+                rest = whole[off:]
+                if rest not in (saved, b""):
+                    raise PendingError(f"处置 {rid}：记录尾部在意图之后变了（不截后来写入的数据）：停，保留现场")
+                tail, cut = rest, off
+            elif log["phase"] != "intent":
+                tail = b""
             if tail:
                 os.truncate(sd / "records.jsonl", cut)
                 fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
@@ -1056,7 +1180,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                     os.close(fdr)
             ctx.point("resolve_after_truncate")
             # 3 过闸门（同一次持锁内再核一次），然后执行动作
-            live_gate.gate(ctx.L, page, allow_ticket=ticket_id)
+            reg3 = live_gate.gate(ctx.L, page, allow_ticket=ticket_id)
             _resolve_ticket_check(ctx, page, ticket_id, action, ident)
             if log["phase"] in ("intent", "truncated"):
                 phase("truncated")
@@ -1069,8 +1193,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 res0 = {"restore": "restored", "accept": "accepted", "accept-absent": "absent"}[action]
                 if action == "restore" and ab is None and ag is None:
                     res0 = "absent"
-                reg0 = ctx.ls.live_registry(ctx.roots)
-                rec0 = make_record(ctx, run_id=run_arg, resolve_id=rid, page=page, reg_commit=reg0.commit,
+                rec0 = make_record(ctx, run_id=run_arg, resolve_id=rid, page=page, reg_commit=reg3.commit,
                                    source_sha=None, body=ab, gz=ag, backup_dir=backup_id, result=res0,
                                    archive_res=None, now=ctx.fs.utc_now(), with_source=False)
                 phase("acted", expected={"html": None if ab is None else ctx.fs.sha256_bytes(ab),
@@ -1110,6 +1233,13 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
             phase("recorded")
             ctx.point("resolve_after_record")
             clear_orphan_intents(ctx, sd, page, run, "处置后 C＝本次记录")
+            if run_arg:                    # Codex r1 D4：原运行留在 C 目录的换入临时件（只按本页已校验的运行 ID 算名字）
+                left = [t for t in _tmp_names(ctx, page, run_arg) if os.path.lexists(t)]
+                for t in left:
+                    os.unlink(t)
+                if left:
+                    ctx.fs.fsync_dir(Path(ctx.roots.deploy))
+                    run.warn.append(f"已清掉原运行 {run_arg} 遗留的换入临时件 {[t.name for t in left]}")
             # 5 补写归档：时刻用原运行的 started_utc（--run）或本 RID 的 started_utc（--mismatch）
             arch = None
             if gz is not None:
@@ -1169,7 +1299,7 @@ def clear_orphans(ctx: Ctx, run: Run, *, page: str, ticket_id: str | None, conse
             t = [x for x in live_gate.nonterminal_tickets(ctx.L, page) if x["tid"] == ticket_id]
             if not t or t[0]["kind"] != "rollback" or t[0]["stage"] != "preserved" or t[0].get("disposal_closed"):
                 raise RefuseError(f"票 {ticket_id} 不是本页 preserved 阶段、未写处置关闭的回退票")
-        if (sd / "STOP").exists():
+        if stop_exists(sd):
             raise RefuseError("有 STOP：C 与记录不符的现场交给 --resolve-live")
         orph = orphan_intents(sd)
         names = {f.name for _oid, f in orph}
@@ -1244,7 +1374,15 @@ def _run_engine(fn: Callable, *, page: str, env: Mapping[str, str] | None, **kw)
     except Exception as e:  # noqa: BLE001
         rc = 6 if run.after_intent else 5
         print(f"UNEXPECTED: {type(e).__name__}: {e}", file=sys.stderr)
-    write_exit(ctx, run.sd, run.run_id, rc)
+    if run.run_id and run.run_id.startswith("R") and run.sd is not None and ctx is not None:
+        # Codex r1 M3：处置的每次尝试各写一份退出证据（同一 RID 的并发重试不互相覆盖），放 resolve/ 下
+        try:
+            ctx.fs.atomic_write(run.sd / "resolve" / f"{run.run_id}.{new_run_id(ctx.fs.utc_now())}.exit",
+                                ctx.fs.dumps({"run_id": run.run_id, "rc": rc, "ts_utc": ctx.fs.iso(ctx.fs.utc_now())}))
+        except OSError as e:
+            print(f"WARN: 退出证据没写成：{e}", file=sys.stderr)
+    else:
+        write_exit(ctx, run.sd, run.run_id, rc)
     summary = {"rc": rc, "page": page, "run_id": run.run_id, "warn": run.warn, **run.info}
     print("GMIA-LIVE " + json.dumps(summary, ensure_ascii=True, sort_keys=True))
     return LiveResult(rc=rc, run_id=run.run_id, html_sha256=run.info.get("html_sha256"),
@@ -1290,6 +1428,19 @@ def add_admin_args(ap) -> None:
 
 def admin_requested(a) -> bool:
     return bool(a.baseline_live or a.resolve_live or a.clear_orphans_live)
+
+
+def admin_args_problem(a, *, other_output: bool) -> str | None:
+    """（Codex r1 M7）在任何生成或管理操作之前核完整参数组合：附属参数漏写主开关、管理命令又带输出位置 → 说明；
+    合法 → None。两入口共用。"""
+    stray = [n for n, v in (("--allow-absent", a.allow_absent), ("--consent", a.consent), ("--run", a.live_run),
+                            ("--mismatch", a.mismatch), ("--action", a.live_action), ("--backup", a.live_backup),
+                            ("--ticket", a.live_ticket)) if v]
+    if not admin_requested(a):
+        return f"{stray} 只能与 --baseline-live/--resolve-live/--clear-orphans-live 一起用" if stray else None
+    if other_output:
+        return "管理命令不接受 --output/--out/--json（页面由入口决定）"
+    return None
 
 
 def run_admin(a, page: str, wait_s: float, env: Mapping[str, str] | None = None) -> int:

@@ -87,12 +87,14 @@ for _k in [k for k in os.environ if k.startswith("LIVEPAGES_")]:
     del os.environ[_k]
 _atexit.register(_shutil.rmtree, GMIA_TEST_LIVE_ROOT, True)
 
-# 进程内审计钩子：测试写 /var/www/overview、~/docs-site、~/.local/state、~/.local/lib/livepub（以及不在生产检出里
-# 跑时的 ~/hedge-fund-research）一律抛异常（tests/live_guard.py）。
+# 进程内审计钩子：测试写 /var/www/overview、~/docs-site、~/.local/state、~/.local/lib/livepub、生产检出
+# ~/hedge-fund-research（只放开 __pycache__/.pytest_cache）一律抛异常（tests/live_guard.py）。
 # 只有在 profile-refresh 的沙箱（只复制了 conftest.py 的最小仓）里 live_guard.py 不存在时才跳过；仓里有这个文件却
 # import 失败 → 照样报错，不静默降级。
 sys.path.insert(0, str(REPO_ROOT / "tests"))
-if (REPO_ROOT / "tests" / "live_guard.py").exists():
+# 守卫只在「不是真检出」的最小沙箱里可以缺（profile-refresh 测试的沙箱只复制 conftest.py，也没有 live_publish.py）；
+# 真检出（有 live_publish.py）缺 live_guard.py → import 照样报错，不静默取消保护（Codex r1 M8）。
+if (REPO_ROOT / "tests" / "live_guard.py").exists() or (REPO_ROOT / "live_publish.py").exists():
     import live_guard as _live_guard  # noqa: E402
     _live_guard.install()
 else:
