@@ -4490,11 +4490,11 @@
     "screening_reason": "Insufficient article index signals",
     "fit_score": 0.865,
     "last_validated_at": "2026-10-08T09:00:24.027450+08:00",
-    "last_deep_analyzed_at": "2026-10-20T01:00:37Z",
-    "quality": "HIGH",
-    "quality_score": 0.78,
-    "topics": "fixed income, macro, EM debt, credit",
-    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.77)",
+    "last_deep_analyzed_at": "2026-12-03T01:03:35.764928Z",
+    "quality": "MEDIUM",
+    "quality_score": 0.5,
+    "topics": "macro, fixed income, credit, EM debt",
+    "notes": "Free fixed income/macro commentary; irregular cadence",
     "added_at": "2026-10-07",
     "template_attempts": [
       {
