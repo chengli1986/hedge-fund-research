@@ -5765,7 +5765,7 @@
     "name": "GCM Grosvenor",
     "homepage_url": "https://www.gcmgrosvenor.com",
     "source": "manual",
-    "status": "visitable",
+    "status": "promoted",
     "strategy_tags": [
       "private_equity",
       "real_assets",
@@ -5773,11 +5773,11 @@
       "multi_asset"
     ],
     "added_at": "2026-11-17",
-    "status_since": "2026-11-24T09:06:05.536730+08:00",
+    "status_since": "2026-12-03T09:03:53.100999+08:00",
     "quality": "MEDIUM",
     "quality_score": 0.6,
     "topics": "private equity, absolute return, infrastructure, credit",
-    "notes": "[auto-stall 2026-11-24] seed->inaccessible after 7d stuck Monthly alts perspectives; /investment-perspectives/",
+    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.67)",
     "last_deep_analyzed_at": "2026-11-22T01:03:39Z",
     "template_attempts": [
       {
@@ -5843,7 +5843,9 @@
     "listing_url": "https://www.gcmgrosvenor.com/feed/",
     "expected_hostname": "gcmgrosvenor.com",
     "synthesis_attempted_at": "2026-11-24T01:06:05.536697+00:00",
-    "synthesis_outcome": "success"
+    "synthesis_outcome": "success",
+    "synthesis_priority": true,
+    "synthesis_priority_set_at": "2026-12-03T09:03:53.101055+08:00"
   },
   {
     "id": "ubs-asset-management",
