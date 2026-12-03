@@ -81,8 +81,9 @@ class Drill:
         self.dep.git("push", "-q", "origin", f"{self.p0}:refs/heads/main")
         self.cron(CRON_STOPPED)
 
-    def checks(self, *args: str) -> tuple[int, str]:
-        p = subprocess.run([sys.executable, str(REPO / "scripts" / "p2a_handover_checks.py"), *args], env=self.w.env,
+    def checks(self, *args: str, env_extra: dict | None = None) -> tuple[int, str]:
+        p = subprocess.run([sys.executable, str(REPO / "scripts" / "p2a_handover_checks.py"), *args],
+                           env={**self.w.env, **(env_extra or {})},
                            capture_output=True, text=True, timeout=120, cwd=self.w.tr)
         return p.returncode, p.stdout + p.stderr
 
@@ -519,7 +520,8 @@ def test_r3_checklist_open_command_verbatim(dr):
 DS_TR = Path("/home/ubuntu/tmp/ds-p2a-tr")          # docs-site fix/live-pages-rollback-tr（只读，git archive 导出）
 AST_VERSION = "0b52a403"                            # a-status 取这一版（回退票证据取自票 preserved）
 DS_GATE = Path("/home/ubuntu/tmp/ds-p2a-gate")      # docs-site fix/live-pages-gate-stopped-window（只读）
-GATE_VERSION = "ffef5daf"                           # cron_swap.py 定名的那一版
+GATE_VERSION = "f6aa15ae"                           # cron_swap.py（r4 时闸门分支 HEAD；ffef5daf 定名）
+SAFE_NOW = "2026-12-03T10:00:00Z"                   # 离 19:45Z 的旧任务远（M5 余量检查用测试时钟）
 LP_PY = REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub" / "livepub.py"
 
 
@@ -680,9 +682,9 @@ def _now_cron(dr) -> bytes:
     return (Path(dr.w.roots.root) / "crontab.txt").read_bytes()
 
 
-def _rr(dr, swap, s, r, tid, *extra) -> tuple[int, str]:
+def _rr(dr, swap, s, r, tid, *extra, now: str = SAFE_NOW, **env) -> tuple[int, str]:
     return dr.checks("restore-and-release", "--tid", tid, "--stopped-file", str(s), "--restore-file", str(r),
-                     "--cron-swap", str(swap), *extra)
+                     "--cron-swap", str(swap), *extra, env_extra={"P2A_CHECKS_TEST_NOW": now, **env})
 
 
 def test_m5_restore_and_release_happy_path(dr, swap, tmp_path):
@@ -776,3 +778,59 @@ def test_r3_checklist_every_crontab_install_goes_through_cron_swap():
     n = text.count("cron_swap.py install --file")
     assert n >= 5, n                                  # 停旧装入、交接恢复、撤票恢复、回退重新停旧（＋总约定）
     assert "restore-and-release --tid <R>" in text and "restop --tid <R>" in text
+
+
+# ---------------------------------------------------------------- Codex r4 MAJOR 4：联合读回、退 4、余量
+
+def test_r4_release_persisted_but_cli_errors_is_success_not_restop(dr, swap, tmp_path):
+    """固定版写票换入 released 后才报错：读回票 released＋crontab＝恢复版 → 0，不得重新停旧。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    rc, out = _rr(dr, swap, s, rf, r, P2A_CHECKS_TEST_RELEASE_RC="1")
+    assert rc == 0, out
+    assert "WARN" in out and dr.stage(r) == "released" and _now_cron(dr) == CRON_RESTORE
+
+
+def test_r4_cron_swap_uncertain_after_install_restops(dr, swap, tmp_path):
+    """cron_swap 已装恢复版却退 4（读回失败）→ 读回表与票：表是恢复版、票非终态 → 立即装回停旧版、退 1、给出下一步。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    fake = tmp_path / "cron_swap_4.py"
+    fake.write_text(
+        "import subprocess, sys\n"
+        f"rc = subprocess.run([sys.executable, '-I', {str(swap)!r}] + sys.argv[1:]).returncode\n"
+        f"new = sys.argv[sys.argv.index('--expect-new-sha256') + 1]\n"
+        f"sys.exit(4 if rc == 0 and new == {dr.fs.sha256_bytes(CRON_RESTORE)!r} else rc)\n")
+    rc, out = _rr(dr, fake, s, rf, r)
+    assert rc == 1, out
+    assert "安装结果不明" in out and "reverify" in out, out
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(r) == "verified"
+
+
+def test_r4_margin_to_next_old_job_checked_at_restore_time(dr, swap, tmp_path):
+    """恢复前按当下时刻重核余量：离 19:45Z 的旧任务只剩 45 分钟 → 不恢复、不放行。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    rc, out = _rr(dr, swap, s, rf, r, now="2026-12-03T19:00:00Z")
+    assert rc == 1 and "不足 60 分钟" in out, out
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(r) == "verified"
+
+
+def test_r4_released_ticket_with_stopped_crontab_only_restores(dr, swap, tmp_path):
+    """上次票读不出时停回了旧版、票其实已 released → 重跑本命令只恢复表（重核余量），不碰票。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    assert _rr(dr, swap, s, rf, r)[0] == 0
+    dr.cron(CRON_STOPPED)
+    rc, out = _rr(dr, swap, s, rf, r, now="2026-12-03T19:00:00Z")
+    assert rc == 1 and "不足 60 分钟" in out, out             # 余量不足：仍不恢复
+    rc, out = _rr(dr, swap, s, rf, r)
+    assert rc == 0, out
+    assert _now_cron(dr) == CRON_RESTORE and dr.stage(r) == "released"
+
+
+def test_r4_checklist_check_tr_is_inside_pre_supersede_checks():
+    """Codex r4 BLOCKER：check-tr 在接替前核对清单内（supersede 那一条之前）。"""
+    text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
+    rb = text[text.index("## 2. 中断与回退"):]
+    assert rb.index("p2a_handover_checks.py check-tr") < rb.index("ticket supersede --tid <R>")
