@@ -18,6 +18,7 @@
 - docs-site 两项前置都已进 A：`git -C $A merge-base --is-ancestor <fix/live-pages-gate-stopped-window 合并提交> HEAD` 与 `… <fix/live-pages-rollback-tr 合并提交> HEAD` 都成立；任一不成立 → 不开窗口。
 - **真实闸门联跑（Codex r6；开窗硬条件）**：闸门合入、A 已取到后，须用 A 里真实的 `tools/site-deploy/deploy_gate.py` 跑隔离的 `switch_a start/resume`（测试根、停旧版 crontab、获批停旧窗口的票），**正向和回退各一遍，两条都通过才可开窗**；任一条没跑或没过 → 不开窗口。结果（闸门版本、命令、退出码、原始输出路径）写进同意请求。
 - livepub 已安装且自检过：`$LP status`（退出 0），`$LP ticket status`（没有非终态票）。
+- **同一时间只做一次交接（Codex r6c）**：从第 1 步停旧到本票 `released` 且 crontab 读回为恢复版，期间**不得为任何页面（含 tdrpm.html、hirpm.html）开票**；P2b/P2c 交接只在 P2a 票终态之后开始。`open_ticket` 只查页面交集、建票读表不取 `cron-swap.lock`，这条靠流程保证；同意请求里写明「此期间无其他交接会话」。
 - GMIA PR 已过审，锁定审定 SHA `S_g`；Kg 全量测试绿。
 - A：`git -C $A --no-optional-locks status --porcelain -- pages/hedge-fund-research.html pages/hedge-fund-research-health.html metadata/live-pages.json` 为空；`git -C $A rev-parse HEAD`＝`ls-remote origin refs/heads/main`（A＝B，记 H）；a-status 报告无 `local_ahead`、无冻结告警。
 - G：`git -C $G --no-optional-locks status --porcelain` 为空、`rev-parse HEAD`＝`ls-remote origin refs/heads/main`（记 P0；有未推提交先报告用户，不在窗口里处理）。
