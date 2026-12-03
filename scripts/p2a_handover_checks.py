@@ -229,6 +229,9 @@ def snapshot() -> dict:
            "worktree_sha256": wt, "worktree_entries": n,
            "status_sha256": hashlib.sha256(st).hexdigest() if rc_s == 0 else None,
            "origin_main": remote_main(a), "c": {}}
+    miss = sorted(k for k, v in out.items() if v is None)      # Codex r5 MAJOR 6 余：必填项读不出＝快照失败（不写 null）
+    if miss:
+        raise OSError(f"A 的必填快照项读不出：{', '.join(miss)}（rc ls-files={rc_i} status={rc_s} symbolic-ref={rc_b}）")
     import stat as _st
     for page in live_gate.GMIA_PAGES:          # r4 MAJOR 6：按普通文件或明确缺失采样；链接等 → 失败（不跟随）
         for name in (page, page + ".gz"):
@@ -271,6 +274,45 @@ def _crontab_now(L) -> bytes:
     raise OSError(f"crontab -l exit {r.returncode}")
 
 
+BUSY = "<cron-swap lock busy>"
+PROD_CRON_LOCK_DIR = "/home/ubuntu/.local/state/docs-publish"
+
+
+def _locked_cron_sha(L, wait: float) -> str | None:
+    """Codex r5 MAJOR 4 余：在 cron_swap 的同一把锁（cron-swap.lock）下读 crontab 摘要。cron_swap 的安装子进程继承锁 fd，
+    在途时锁一直被占：等到 wait 秒仍拿不到 → BUSY（结果不确定）。锁目录/锁文件打不开 → None（读不出）。"""
+    import fcntl
+    import time
+    d = str(Path(L.roots.root).parent / "state") if L.mode.test else PROD_CRON_LOCK_DIR
+    try:
+        if L.mode.test:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+        dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            fd = os.open("cron-swap.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+    except OSError as e:
+        print(f"  cron-swap 锁打不开（{e}）")
+        return None
+    try:
+        deadline = time.monotonic() + max(0.0, wait)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return BUSY
+                time.sleep(0.1)
+        try:
+            return hashlib.sha256(_crontab_now(L)).hexdigest()
+        except Exception:  # noqa: BLE001
+            return None
+    finally:
+        os.close(fd)
+
+
 def _cron_swap(swap: str, f: str, cur: str, new: str, *, retries: int, wait: float, env=None) -> int:
     """经 cron_swap.py 安装；锁忙（3）按 retries 重试，其余退出码原样返回。"""
     for _ in range(max(1, retries)):
@@ -293,11 +335,15 @@ def _file_sha(p: str) -> str | None:
 
 
 def _restop(L, swap: str, stopped_file: str, want_stop: str, want_restore: str, retries: int, wait: float) -> int:
-    """crontab 是恢复版 → 装回停旧版并读回。返回 1＝已是停旧版（含刚装回）；2＝装不回或表是别的版本（人工）。"""
-    try:
-        cur = hashlib.sha256(_crontab_now(L)).hexdigest()
-    except Exception as e:  # noqa: BLE001
-        print(f"STOP: crontab 读不出（{e}）：人工立即核对并停旧")
+    """crontab 是恢复版 → 装回停旧版并读回。返回 1＝已是停旧版（含刚装回）；2＝装不回或表是别的版本（人工）；
+    4＝cron-swap 锁一直被占（安装子进程可能在途），结果不确定。读表一律在 cron_swap 的同一把锁下（r5 MAJOR 4 余）。"""
+    cur = _locked_cron_sha(L, wait)
+    if cur == BUSY:
+        print(f"STOP: cron-swap 锁 {wait:.0f} 秒内拿不到（可能有安装子进程在途）：结果不确定，稍后重跑本命令，"
+              "不要据此判定已停旧")
+        return 4
+    if cur is None:
+        print("STOP: crontab 读不出：人工立即核对并停旧")
         return 2
     if cur == want_stop:
         print("crontab 已是停旧版（读回一致）")
@@ -306,10 +352,10 @@ def _restop(L, swap: str, stopped_file: str, want_stop: str, want_restore: str, 
         print(f"STOP: crontab 既不是停旧版也不是恢复版（{cur[:12]}）：不整表覆盖，人工处理")
         return 2
     rc = _cron_swap(swap, stopped_file, want_restore, want_stop, retries=retries, wait=wait)
-    try:
-        back = hashlib.sha256(_crontab_now(L)).hexdigest()
-    except Exception:  # noqa: BLE001
-        back = None
+    back = _locked_cron_sha(L, wait)
+    if back == BUSY:
+        print(f"STOP: 重新停旧后读回时 cron-swap 锁拿不到（cron_swap rc={rc}）：结果不确定，稍后重跑 restop")
+        return 4
     if rc == 0 and back == want_stop:
         print("已重新装回停旧版 crontab 并读回")
         return 1
@@ -392,16 +438,26 @@ def _margin_ok(L, restore_file: str) -> bool:
     return True
 
 
-def _cron_sha(L) -> str | None:
-    try:
-        return hashlib.sha256(_crontab_now(L)).hexdigest()
-    except Exception:  # noqa: BLE001
-        return None
+def _cron_sha(L, wait: float = 60.0) -> str | None:
+    """restore-and-release 的读表也在 cron-swap 锁下；锁一直被占 → BUSY（与任何摘要都不等，走「不确定」分支）。"""
+    return _locked_cron_sha(L, wait)
 
 
 def _stage(L, tid: str) -> str | None:
     try:
         return _ticket(L, tid).get("stage")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _newer_tickets(L, t: dict) -> list[str] | None:
+    """Codex r5 新 MAJOR：比 t 更新（created_utc 不早于 t）的其他票。任何一张的 created_utc 读不出 → None（拿不准）。"""
+    from datetime import datetime
+    def ts(x):
+        return datetime.strptime(x["created_utc"], "%Y-%m-%dT%H:%M:%S.%fZ")
+    try:
+        mine = ts(t)
+        return [x["tid"] for x in L.ls.read_tickets(L.roots) if x["tid"] != t["tid"] and ts(x) >= mine]
     except Exception:  # noqa: BLE001
         return None
 
@@ -423,6 +479,14 @@ def restore_and_release(args) -> int:
     if not (HEX64.match(str(ws)) and HEX64.match(str(wr))):
         print("STOP: 票里没有停旧/恢复两个 crontab 摘要（crontab 未动）")
         return 1
+    newer = _newer_tickets(L, t)
+    if newer is None:
+        print("STOP: 票目录里有票的 created_utc 读不出，认不出哪张是最新的票（crontab 未动）")
+        return 1
+    if newer:
+        print(f"STOP: 票目录里有比 {args.tid} 更新的票（{', '.join(sorted(newer))}）：只允许对最新那张票恢复，"
+              "旧票不能恢复新票的停旧窗口（crontab 未动）")
+        return 1
     if _file_sha(args.restore_file) != wr or _file_sha(args.stopped_file) != ws:
         print("STOP: --restore-file / --stopped-file 的 sha256 与票里记的不符（crontab 未动）")
         return 1
@@ -432,7 +496,10 @@ def restore_and_release(args) -> int:
     reinstall = (f"python3 {swap} install --file {args.restore_file} --expect-current-sha256 {ws} "
                  f"--expect-new-sha256 {wr}")
     if t.get("stage") == "released":
-        cur = _cron_sha(L)
+        cur = _cron_sha(L, args.wait)
+        if cur == BUSY:
+            print("STOP: cron-swap 锁拿不到（可能有安装子进程在途）：结果不确定，稍后重跑本命令")
+            return 4
         if cur == wr:
             print("票已 released、crontab 已是恢复版：已完成，不动")
             return 0
@@ -460,8 +527,11 @@ def restore_and_release(args) -> int:
         print(f"STOP: cron_swap {'拒绝' if rc == 2 else '锁忙'}，crontab 未改（仍是停旧版），没有放行")
         return 1
     if rc != 0:
-        cur, stg = _cron_sha(L), _stage(L, args.tid)
+        cur, stg = _cron_sha(L, args.wait), _stage(L, args.tid)
         print(f"cron_swap 退 {rc}（安装结果不明）：读回 crontab {str(cur)[:12]}，票 {stg}")
+        if cur == BUSY:
+            print("STOP: cron-swap 锁拿不到（安装子进程可能还在途）：结果不确定；稍后先跑 restop，再按它的结果处理")
+            return 4
         if cur == ws:
             print("STOP: 表仍是停旧版（没装进去），没有放行；查明原因后重跑本命令")
             return 1
@@ -470,7 +540,7 @@ def restore_and_release(args) -> int:
             r = _restop(L, swap, args.stopped_file, ws, wr, args.busy_retries, args.wait)
             print("下一步：重扫进程/cwd/锁 → `ticket reverify --tid <R> --evidence …` → 重跑本命令" if r == 1 else
                   "STOP: 装回停旧版也没成功：人工立即 `crontab -l | sha256sum` 读回并停旧")
-            return 1 if r == 1 else 2
+            return r if r in (1, 4) else 2
         print("STOP: 表的状态读不出或是别的版本：人工 `crontab -l | sha256sum` 读回；是恢复版 → 先跑 restop；"
               "是停旧版 → 重跑本命令")
         return 2
@@ -500,6 +570,8 @@ def restore_and_release(args) -> int:
         return 2
     print(f"release 没成功（{why or f'release rc={rc_rel}'}；读回票 {stg}）：立即装回停旧版 crontab")
     r = _restop(L, swap, args.stopped_file, ws, wr, args.busy_retries, args.wait)
+    if r == 4:
+        return 4
     if r == 1:
         if stg is None:
             print("STOP: 已重新停旧。票读不出：查明后若票其实已 released，重跑本命令（只恢复表）；仍是 verified → "

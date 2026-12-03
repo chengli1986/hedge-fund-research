@@ -889,6 +889,65 @@ def test_r4_released_ticket_with_stopped_crontab_only_restores(dr, swap, tmp_pat
     assert _now_cron(dr) == CRON_RESTORE and dr.stage(r) == "released"
 
 
+def test_r6_restop_reads_under_cron_swap_lock_and_exits_4_while_install_in_flight(dr, swap, tmp_path):
+    """Codex r5 MAJOR 4 余：cron_swap 的安装子进程还在途（持着 cron-swap.lock、尚未写入恢复版）时，restop 读到
+    「停旧版」不能就退 1——要在同一把锁下读；等不到锁 → 退 4（结果不确定），表不动。"""
+    import fcntl
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    dr.cron(CRON_STOPPED)
+    lk = dr.w.tr / "state" / "cron-swap.lock"
+    lk.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lk, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)                             # 在途的安装子进程（继承了锁 fd）
+    try:
+        rc, out = dr.checks("restop", "--tid", r, "--stopped-file", str(s), "--cron-swap", str(swap),
+                            "--cron-stopped-sha256", dr.fs.sha256_bytes(CRON_STOPPED),
+                            "--cron-restore-sha256", dr.fs.sha256_bytes(CRON_RESTORE), "--wait", "0.3")
+    finally:
+        os.close(fd)
+    assert rc == 4, out
+    assert "已是停旧版" not in out and _now_cron(dr) == CRON_STOPPED
+    rc, out = dr.checks("restop", "--tid", r, "--stopped-file", str(s), "--cron-swap", str(swap),
+                        "--cron-stopped-sha256", dr.fs.sha256_bytes(CRON_STOPPED),
+                        "--cron-restore-sha256", dr.fs.sha256_bytes(CRON_RESTORE), "--wait", "0.3")
+    assert rc == 1 and "已是停旧版" in out, out                # 锁放开后持锁读：确认停旧
+
+
+def test_r6_snapshot_fails_when_index_unreadable_before_and_after(dr, tmp_path):
+    """Codex r5 MAJOR 6 余：A 的 index 坏了（前后都读不出）→ 快照本身失败、不写出带 null 的快照文件，
+    前后比较也就拿不到「一致」的成功证据。"""
+    a = Path(dr.w.roots.registry_repo)
+    (a / ".git" / "index").write_bytes(b"not an index")
+    outs = []
+    for n in ("before", "after"):
+        f = tmp_path / f"{n}.json"
+        rc, out = dr.checks("snapshot", "--out", str(f))
+        assert rc != 0 and "快照读不全" in out, out
+        assert not f.exists(), f.read_text()
+        outs.append(out)
+    assert "null" not in "".join(outs)
+
+
+def test_r6_restore_and_release_refuses_old_ticket_when_newer_ticket_exists(dr, swap, tmp_path):
+    """Codex r5 新 MAJOR：旧票已 released、新票未终态、两组 crontab 摘要相同 → 拿旧票跑 restore-and-release
+    不能恢复新票的停旧窗口；只允许对状态目录里最新那张票恢复。"""
+    from datetime import datetime, timedelta, timezone
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    assert _rr(dr, swap, s, rf, r)[0] == 0 and dr.stage(r) == "released"
+    d = Path(dr.w.roots.live_state) / "handover-tickets"
+    t = json.loads((d / f"{r}.json").read_text())
+    later = datetime.strptime(t["created_utc"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc) + timedelta(minutes=5)
+    t2 = dict(t, tid=f"{t['kind']}-{later.strftime('%Y%m%dT%H%M%SZ')}-0a0b0c", stage="verified",
+              created_utc=later.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+    (d / f"{t2['tid']}.json").write_text(json.dumps(t2))          # 新票：同两组摘要、未终态、正在停旧窗口
+    dr.cron(CRON_STOPPED)
+    rc, out = _rr(dr, swap, s, rf, r)
+    assert rc == 1 and "更新的票" in out, out
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(t2["tid"]) == "verified"
+
+
 def test_r4_checklist_check_tr_is_inside_pre_supersede_checks():
     """Codex r4 BLOCKER：check-tr 在接替前核对清单内（supersede 那一条之前）。"""
     text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
