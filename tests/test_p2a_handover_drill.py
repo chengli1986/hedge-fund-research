@@ -353,13 +353,169 @@ def test_m6_abort_precheck(dr, stage, state):
         assert dr.stage(tid) == "aborted"
 
 
-@pytest.mark.skip(reason="B2：依赖 docs-site 分支 fix/live-pages-gate-stopped-window（deploy_gate 认可获批停旧窗口："
-                         "票＋停旧版 crontab 摘要＋精确 6 个任务名）。该分支合入 docs-site main 后启用：用清单生成的停旧版"
-                         " crontab 跑真实 deploy_gate 与隔离的 switch_a start/resume，正向与回退都要走通。")
-def test_b2_real_deploy_gate_accepts_approved_stop_window(dr):
-    gate = KD / "tools" / "site-deploy" / "deploy_gate.py"
-    assert gate.exists()
-    raise AssertionError("待启用：见 skip 理由")
+A_LIVE = Path("/home/ubuntu/docs-site")
+S_LIVEPUB = Path("/home/ubuntu/.local/lib/livepub/releases/33194de587e41ad57cdd89de93c30980df421937"
+                 "/tools/livepub/livepub.py")
+B2_STOP = ["gmia-daily", "gmia-health-page", "gmia-profile-refresh", "gmia-auto-promote",
+           "gmia-fetcher-synthesis", "gmia-candidate-discovery"]
+B2_GATE_WRAPPER = """\
+import importlib.util, subprocess, sys, types
+spec = importlib.util.spec_from_file_location("deploy_gate", {gate!r})
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+real = subprocess.run
+def run(argv, **kw):
+    if list(argv[:2]) == ["crontab", "-l"]:
+        with open({cron!r}, "rb") as fh:
+            return subprocess.CompletedProcess(argv, 0, fh.read(), b"")
+    return real(argv, **kw)
+m.subprocess = types.SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired,
+                                     CompletedProcess=subprocess.CompletedProcess)
+m.A_DIR = {a!r}
+m.LIVEPUB_ARGV = [sys.executable, "-I", {livepub!r}]
+m.LIVEPUB_ENV = {{"PUBLISH_SH_TEST_ROOT": {tr!r}}}
+sys.exit(m.main(sys.argv[1:] + {extra!r}))
+"""
+
+
+def _b2_setup(dr, tmp_path, monkeypatch, clock: str):
+    """A 里真实闸门（~/docs-site HEAD 的 tools/site-deploy，git archive 只读导出）＋已安装固定版本 livepub S；
+    crontab 恢复版＝本机 `crontab -l` 实读，停旧版＝清单第 1 步按 6 个任务名加 `#P2A-STOP `（只写测试根）。"""
+    import hashlib
+    import importlib.util
+    import tarfile
+    if not (A_LIVE / ".git").exists() or not S_LIVEPUB.exists():
+        pytest.skip("本机没有文档站 A 或已安装的 livepub S（CI）：真实闸门联跑只在 EC2 跑")
+    exp = tmp_path / "a-export"
+    exp.mkdir()
+    r = subprocess.run(["git", "-C", str(A_LIVE), "--no-optional-locks", "archive", "--format=tar", "HEAD",
+                        "tools/site-deploy"], capture_output=True)
+    assert r.returncode == 0, r.stderr
+    tar = tmp_path / "a-export.tar"
+    tar.write_bytes(r.stdout)
+    with tarfile.open(tar) as tf:
+        tf.extractall(exp, filter="data")
+    gate_src = exp / "tools" / "site-deploy" / "deploy_gate.py"
+    pin = (exp / "tools" / "site-deploy" / "livepub.pin").read_text().strip()
+    assert pin == str(S_LIVEPUB), pin                     # A 的 pin 仍指向 S；变了就该重审本用例
+    cr = subprocess.run(["crontab", "-l"], capture_output=True)
+    if cr.returncode != 0 or not cr.stdout:
+        pytest.skip("本机读不到 crontab")
+    restore = cr.stdout
+    spec = importlib.util.spec_from_file_location("deploy_gate_b2", gate_src)
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    out, hit = [], {}
+    for ln in restore.decode().split("\n"):
+        m = g.STRICT_LINE.fullmatch(ln) if ln and not ln.startswith("#") else None
+        if m and m["name"] in B2_STOP:
+            hit[m["name"]] = hit.get(m["name"], 0) + 1
+            ln = "#P2A-STOP " + ln                        # 清单第 1 步原文前缀（不取被测代码的常量）
+        out.append(ln)
+    assert hit == {n: 1 for n in B2_STOP}, hit           # 清单第 1 步：每个名字恰好命中一行
+    stopped = "\n".join(out).encode()
+    dr.cron(stopped)
+    cron = Path(dr.w.roots.root) / "crontab.txt"
+    spec = importlib.util.spec_from_file_location("switch_a_b2", exp / "tools" / "site-deploy" / "switch_a.py")
+    sw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sw)
+    wrapper = tmp_path / "gate_wrapper.py"
+    wrapper.write_text(B2_GATE_WRAPPER.format(gate=str(gate_src), cron=str(cron), a=str(dr.w.roots.registry_repo),
+                                              livepub=str(S_LIVEPUB), tr=str(dr.w.tr),
+                                              extra=["--at", "2026-12-03T03:30Z"] if clock == "fixed" else []))
+    for k in [k for k in os.environ if k.startswith("PYTEST")]:
+        monkeypatch.delenv(k, raising=False)               # 子进程 livepub 不能以为自己在 pytest 下
+    monkeypatch.setenv("PUBLISH_SH_TEST_ROOT", str(dr.w.tr))
+    monkeypatch.setattr(sw, "CRONTAB_ARGV", ["cat", str(cron)])
+    monkeypatch.setattr(sw, "CRON_LOCK", str(dr.w.tr / "state" / "cron-swap.lock"))
+    monkeypatch.setattr(sw, "A_DIR", str(dr.w.roots.registry_repo))
+    monkeypatch.setattr(sw, "RECORDS", str(tmp_path / "switch-a-records"))
+    monkeypatch.setattr(sw, "GATE", str(wrapper))
+    monkeypatch.setattr(sw, "LIVEPUB_ARGV", [sys.executable, "-I", str(S_LIVEPUB)])
+    monkeypatch.setattr(sw, "LIVEPUB_ENV", {"PUBLISH_SH_TEST_ROOT": str(dr.w.tr)})
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    return sw, sha(stopped), sha(restore), restore
+
+
+def _b2_start_interrupt_resume(dr, sw, monkeypatch, capsys, tmp_path, h, t, tid) -> None:
+    """switch_a start 在推 B 之后中断（记录停在 pushed），再 resume 收尾；两次都要经真实闸门的获批停旧窗口。"""
+    commits = tmp_path / f"commits-{t[:8]}.txt"
+    commits.write_text("\n".join(dr.w.a.git("rev-list", "--reverse", f"{h}..{t}").split()) + "\n")
+    real = sw.step_ff
+
+    def boom(rec, path, dl):
+        raise sw.Stop("simulated interruption after push")
+    monkeypatch.setattr(sw, "step_ff", boom)
+    capsys.readouterr()
+    assert sw.main(["start", t, h, h, str(commits), "--ticket", tid]) == 1
+    out = capsys.readouterr().out
+    monkeypatch.setattr(sw, "step_ff", real)
+    assert out.count("GATE PASS") == 2 and out.count("approved stop window") == 2 and tid in out, out
+    rec = sorted(Path(sw.RECORDS).glob("*/record.json"), key=lambda p: p.stat().st_mtime)[-1]
+    assert json.loads(rec.read_text())["stage"] == "pushed"
+    assert dr.w.a.git("ls-remote", "origin", "refs/heads/main").split()[0] == t
+    assert dr.w.a.git("rev-parse", "HEAD") == h
+    rc = sw.main(["resume", str(rec)])
+    out = capsys.readouterr().out
+    assert rc == 0 and "approved stop window" in out and "DONE verified" in out, out
+    assert dr.w.a.git("rev-parse", "HEAD") == t
+    assert [o["state"] for o in dr.tk._read(dr.w.roots, tid)["ops"]] == ["done"]
+
+
+@pytest.mark.parametrize("clock", ["fixed", "live"])
+def test_b2_real_deploy_gate_accepts_approved_stop_window(dr, tmp_path, monkeypatch, capsys, clock):
+    """B2（清单第 0 步开窗硬条件的回归）：A 里真实的 deploy_gate／switch_a，在停旧版 crontab＋获批停旧窗口的票下，
+    正向（handover：start 中断 → resume → 登记落地）与回退（rollback 接替：start 中断 → resume → 落回 legacy）都走通；
+    对照：crontab 与票里停旧版摘要不符 → 真实闸门拒绝，B、A 不动。clock＝fixed（--at）／live（真实时刻＋/proc 扫描）。"""
+    tk, roots = dr.tk, dr.w.roots
+    sw, stopped_sha, restore_sha, restore = _b2_setup(dr, tmp_path, monkeypatch, clock)
+
+    def open_ticket(**kw):
+        args = dict(pages=PAGES, approved_ops=["start", "resume"], cron_stopped_sha256=stopped_sha,
+                    cron_restore_sha256=restore_sha, quiesce_patterns=QUIESCE, evidence=["B2 联跑"])
+        args.update(kw)
+        return tk.open_ticket(roots, **args)["tid"]
+
+    # 对照：改一个字节 → 拒绝（建票后改表）
+    tid0 = open_ticket(kind="handover", h=dr.h, t=dr.t, deploy_sha=dr.d, deploy_repo=str(dr.dep.path))
+    tk.drain(roots, tid0, wait_s=5)
+    tk.advance(roots, tid0, "deploying")
+    dr.dep.git("reset", "-q", "--hard", dr.d)
+    tk.advance(roots, tid0, "deployed")
+    stopped = (Path(roots.root) / "crontab.txt").read_bytes()
+    dr.cron(stopped + b"# edited after the ticket was opened\n")
+    commits = tmp_path / "commits-control.txt"
+    commits.write_text(dr.t + "\n")
+    capsys.readouterr()
+    assert sw.main(["start", dr.t, dr.h, dr.h, str(commits), "--ticket", tid0]) == 1
+    out = capsys.readouterr().out
+    assert "deploy_gate refused" in out and "cron_stopped_sha256" in out, out
+    assert dr.w.a.git("rev-parse", "HEAD") == dr.h
+    assert dr.w.a.git("ls-remote", "origin", "refs/heads/main").split()[0] == dr.h
+    dr.cron(stopped)
+
+    # 正向：同一张票
+    _b2_start_interrupt_resume(dr, sw, monkeypatch, capsys, tmp_path, dr.h, dr.t, tid0)
+    tk.advance(roots, tid0, "registry_landed")
+    assert dr.admin("publish.py", "--baseline-live") == 0        # 清单第 6 步：票下底稿（GMIA 新代码真跑）
+    assert dr.admin("scripts/publish_health.py", "--baseline-live") == 0
+    tk.advance(roots, tid0, "baselined")
+
+    # 回退：回退票接替，T_r＝两页登记改回 legacy（页面字节不变）
+    from live_fx import registry_bytes
+    t_r = dr.w.a.commit({"metadata/live-pages.json": registry_bytes()}, "T_r legacy")
+    dr.w.a.git("reset", "-q", "--hard", dr.t)
+    tid1 = open_ticket(kind="rollback", supersedes=tid0, h=dr.t, t=t_r, old_sha=dr.p0,
+                       deploy_repo=str(dr.dep.path))
+    tk.drain(roots, tid1, wait_s=5)
+    tk.supersede(roots, tid1)
+    tk.preserve(roots, tid1)
+    tk.close_disposal(roots, tid1)
+    tk.advance(roots, tid1, "disposed")
+    _b2_start_interrupt_resume(dr, sw, monkeypatch, capsys, tmp_path, dr.t, t_r, tid1)
+    tk.advance(roots, tid1, "registry_restored")
+    assert dr.stage(tid1) == "registry_restored"
+    assert json.loads(dr.w.a.git("show", "HEAD:metadata/live-pages.json")) == json.loads(registry_bytes())
 
 
 def test_b4_p0_cli_would_sync_docs_site_and_checklist_does_not_run_it():
