@@ -8,7 +8,7 @@
 
 ## 1. 交接当天清单（设计 §7 九步展开；以文档站 `docs/livepub/handover-ticket-runbook.md` §3 为底稿）
 
-**crontab 安装/恢复一律用加锁工具**（docs-site 闸门分支新增，暂名，以 `fix/live-pages-gate-stopped-window` 最终版为准）：`python3 $A/tools/site-deploy/cron_swap.py install --expect-current-sha256 <此刻应有的摘要> --file <要装的文件> --expect-new-sha256 <该文件的摘要>`。下文写成 `crontab <文件>` 的安装/恢复步骤都按这个命令执行，当前摘要不符就不装、停下。
+**crontab 安装/恢复一律用加锁工具**（docs-site 闸门分支 `fix/live-pages-gate-stopped-window` `ffef5daf` 定名）：`python3 $A/tools/site-deploy/cron_swap.py install --file <要装的文件> --expect-current-sha256 <此刻应有的摘要> --expect-new-sha256 <该文件的摘要> [--wait 60]`。在锁 `~/.local/state/docs-publish/cron-swap.lock` 里核当前表摘要、装入同一份字节、读回；switch_a 在带停旧摘要的票下推 B、切 A 时持同一把锁。退出码：0 已装入且读回一致；2 拒绝（表未改：当前摘要或文件摘要不符）→ 停，查原因；3 锁忙（表未改）→ 等一会儿重跑；4 状态不确定 → 停，`crontab -l | sha256sum` 人工读回后报告用户。下文每处安装/恢复都写成这条命令，**不再直接用 crontab 命令装文件**。
 
 **约定**：`LP="python3 -I /home/ubuntu/.local/lib/livepub/releases/33194de587e41ad57cdd89de93c30980df421937/tools/livepub/livepub.py"`；每条 `$LP ticket …` 都带 `--a /home/ubuntu/docs-site`（下文省略）。`G=/home/ubuntu/hedge-fund-research`，`A=/home/ubuntu/docs-site`。时刻一律 `date -u` 与 `TZ=Asia/Shanghai date` 各取一次写进证据。每一步「读回不成立 → 停，按『中断与回退』处理，报告用户」。
 
@@ -27,7 +27,7 @@
 ### 第 1 步 停旧（建票前；**改 crontab 须当次同意**）
 1. 备份：`U=$(date -u +%Y%m%dT%H%M%SZ); crontab -l > ~/backups/crontab.pre-p2a-$U && sha256sum ~/backups/crontab.pre-p2a-$U`，记为 `CRON_RESTORE`。
 2. 生成停旧版（按任务名精确匹配，**不按行号**；每个名字必须恰好命中一条未注释行，否则停）：在行首加 `#P2A-STOP `：`--name gmia-daily `（:88）、`--name gmia-health-page `（:164）、`--name gmia-profile-refresh `（:125）、`--name gmia-auto-promote `（:103）、`--name gmia-fetcher-synthesis `（:100）、`--name gmia-candidate-discovery `（:92）。写到 `~/tmp/a-hygiene/p2a/crontab.stopped-$U`；`diff` 只许这 6 行变化。
-3. 装入并读回：`crontab ~/tmp/a-hygiene/p2a/crontab.stopped-$U`；`crontab -l | sha256sum` 必须等于该文件的 sha256，记为 `CRON_STOPPED`。
+3. 装入并读回：先 `sha256sum ~/tmp/a-hygiene/p2a/crontab.stopped-$U` 记为 `CRON_STOPPED`；然后 `python3 $A/tools/site-deploy/cron_swap.py install --file ~/tmp/a-hygiene/p2a/crontab.stopped-$U --expect-current-sha256 <CRON_RESTORE> --expect-new-sha256 <CRON_STOPPED>` 必须退 0；再 `crontab -l | sha256sum`＝`CRON_STOPPED`。
 4. **其余启用的 GMIA 行逐行判定**（R7-B3；12-03 开发期间按代码 grep 定稿：各脚本的写目标常量与写调用逐个列出，都落在 `.gitignore` 覆盖的 `logs/`、`data/`、`config/inspection_state.json`，没有 `import publish`、没有 git 提交/推送、没有 `/var/www`）：
 
 | 行 | 任务 | 写什么（代码依据） | 判定 |
@@ -100,7 +100,7 @@ $LP ticket open --kind handover \
   - 「GMIA 人工运行旧检出」（Q6）：第 0 步检出与导出树清单；用户确认不会运行。
   - 「GMIA 新代码人工运行」：T10 用例；生产此刻手工 `python3 $G/scripts/publish_health.py`（票未放行）必须退 2、不写 C——**这一步也要当次同意**，可省（沙箱已证）。
   - 「docs-codebase-sync 技能」（Q6）：技能文件加一句「这 4 页不由本技能写」（见待用户定第 2 条）。
-- 恢复：`crontab ~/backups/crontab.pre-p2a-$U`；读回 `crontab -l | sha256sum`＝`CRON_RESTORE`，`grep -c '#P2A-STOP'`＝0。
+- 恢复：`python3 $A/tools/site-deploy/cron_swap.py install --file ~/backups/crontab.pre-p2a-$U --expect-current-sha256 <CRON_STOPPED> --expect-new-sha256 <CRON_RESTORE>` 必须退 0；读回 `crontab -l | sha256sum`＝`CRON_RESTORE`，`grep -c '#P2A-STOP'`＝0。
 - `$LP ticket advance --tid <TID> --to verified --evidence "<上述证据、时刻>"`。代码另核：A HEAD 与登记、`$G` HEAD＝D 且干净、crontab＝restore 版、底稿＝C、无 running/planned 操作。
 
 ### 第 8 步 放行 `released`
@@ -123,13 +123,13 @@ $LP ticket open --kind handover \
    `python3 ~/tmp/gmia-p2a/scripts/p2a_handover_checks.py abort-precheck --g $G --p0 <P0> --a $A --h <H> --tid <TID>` 必须打印 `OK`：GMIA 本地 HEAD＝P0 且干净、GMIA 远端 main＝P0（防「已推未拉」）、A HEAD＝B＝H、票在 open/drained 且没登记过操作。**任一不成立或读不出 → 不得 abort**：维持停旧，`advance --to deploying`、`--to deployed`（部署真实情况与票一致之后），再按下面「`deploying` 及以后」开回退票。
    **部署没发生、但预检因 A/B 不符（例如别人推了 B）而不 OK**：不撤票；维持停旧，`advance --to deploying`（不部署），然后从 `deploying` 按下面「`deploying` 及以后」开回退票接替（（乙）分支，`--T` 用 H，`--old-sha`＝P0）。
    该脚本从**审定检出**（Kg，或部署 SHA 的导出）执行——撤票时 `$G` 还在 P0，那里没有这个脚本。它用固定读端读票，`--g` 必须＝票里的 `deploy_repo`、`--a` 必须＝实际的 A，否则不 OK。恢复 crontab 前紧邻再跑一次。`open` 票先 `drain` 再推进；部署结果读不出 → 维持停旧，不撤。
-1. 恢复 crontab（当次同意）：`crontab ~/backups/crontab.pre-p2a-$U`，读回＝`CRON_RESTORE`。
+1. 恢复 crontab（当次同意）：`python3 $A/tools/site-deploy/cron_swap.py install --file ~/backups/crontab.pre-p2a-$U --expect-current-sha256 <CRON_STOPPED> --expect-new-sha256 <CRON_RESTORE>` 退 0，读回＝`CRON_RESTORE`。
 2. `$LP ticket abort --tid <TID> --evidence "abort-precheck OK <时刻>；crontab 已恢复并读回 <摘要> <时刻>"`。
 3. GitHub main 没动（实现选择第 11 条的好处），GMIA 旧代码照常当晚运行。
 
 **`deploying` 及以后（不论登记落没落、底稿做了几页、crontab 恢复没有）→ 回退票**（docs-site `handover-ticket-runbook.md` §5、§5.2；计划 §5 ①～⑤）
 0. **先结案原票的操作，再选分支**（Codex r1 B3）：`$LP ticket status --tid <原TID>` 里有 `planned`/`running` 的快进操作 → 先按 `L2-ticketed-fast-forward.md` §2 `op-settle`（结果不明）或 `resume`（未完成），直到没有活动操作（固定版本 `supersede` 也要求这一条）。再按**实际** A HEAD 与操作结果选：原票落过登记（`registry_landed` 时刻存在，或操作 `done`）→ 需要 T_r；没落过 → 不需要 T_r，但第 5 项仍要推进 `registry_restored`（代码只核登记仍是 legacy）。
-1. crontab 必须是停旧版：若第 7 步已恢复，先（当次同意）重新装 `crontab.stopped-$U` 并读回＝`CRON_STOPPED`；随后照第 1 步第 5 项重做进程、cwd、锁读回。
+1. crontab 必须是停旧版：若第 7 步已恢复，先（当次同意）`python3 $A/tools/site-deploy/cron_swap.py install --file ~/tmp/a-hygiene/p2a/crontab.stopped-$U --expect-current-sha256 <CRON_RESTORE> --expect-new-sha256 <CRON_STOPPED>` 退 0 并读回＝`CRON_STOPPED`；随后照第 1 步第 5 项重做进程、cwd、锁读回。
 > 回退分两支（与 docs-site 手册 §5.2–5.3 新版一致；依据 `~/tmp/a-hygiene/p2a/rollback-tr-fix.md` §8）：**（甲）原票落过登记** → 做 T_r；**（乙）原票没落登记** → 不做 T_r，`--T` 用 H。前提：docs-site 分支 `fix/live-pages-rollback-tr` 已合进 main、A 已取到。
 
 2. **准备 T_r**（只读 C；在 Kd 做提交，不建票）。
@@ -169,15 +169,18 @@ $LP ticket open --kind handover \
    - （甲）按 V0.8 L-1 带票落地（`switch_a.py start … --ticket <R>`；L-1 自带的 `a-status-report --target <T_r>` 必须判「单页切回」「可以快进」），然后 `advance --to registry_restored`。
    - （乙）不快进，直接 `advance --to registry_restored`。代码核：原票没落登记、本票没有操作时只核 A 的登记两页都不是 `direct_c`。
 6. `$G` 回到 P0（当次同意）：GitHub 上已是 D 的话，先在 Kg 做 revert 提交（或经同意 `push --force-with-lease=main:D origin P0:main`，二选一由用户当次定），再 `git -C $G pull --ff-only`／`reset` 到对应 SHA；读回 HEAD＝`--old-sha`、干净；`advance --to code_restored`（crontab 仍为停旧版）。读回的 HEAD 必须等于第 3 项建票前定好的 `--old-sha`（revert 提交或 P0）。
-7. 旧代码验证（Codex r1 B4：**不在生产 HOME 跑 P0 的 `publish.py` CLI**——P0 的 main 在 `--output` 之后仍无条件同步 `~/docs-site` 并推送）：先记 `git -C $A rev-parse HEAD`、`git -C $A status --porcelain`、`git -C $A ls-remote origin refs/heads/main`、`sha256sum /var/www/overview/hedge-fund-research{,-health}.html{,.gz}`；然后 `cp $G/data/articles.jsonl <临时>/articles.jsonl && bash ~/tmp/gmia-p2a/scripts/p2a_p0_verify.sh ~/tmp/gmia-p2a <P0> <临时>/articles.jsonl`（P0 用 git archive 导出到临时目录、隔离 HOME，只调 `load_articles`/`generate_html`/`_precheck`，打印「P0 生成与预检完成」）；再记一遍上面四项，必须完全相同。旧 `publish.py` 不读记录（12-02 读 `publish.py:2385-2445` 已核：旧 `_record` 只追加），所以 GMIA 不需要「重建旧记录基线」。`python3 -m pytest tests/ -q -p no:cacheprovider` 在 Kg 的 P0 上绿。`advance --to verified --evidence …`（写上前后四项相同）。
+7. 旧代码验证（Codex r1 B4：**不在生产 HOME 跑 P0 的 `publish.py` CLI**——P0 的 main 在 `--output` 之后仍无条件同步 `~/docs-site` 并推送）：脚本自己在前后各取一次 A 与 C 的独立快照（Codex r3 B4：`p2a_handover_checks.py snapshot`——A 的 HEAD、分支、index 即 `git ls-files -s`、**工作树逐文件 sha256**（不经 git，含未跟踪与忽略的文件）、status、B，C 两页四件 sha256），任何一项不同或读不出 → 退 5、不打印「完成」。操作员另可手工 `python3 ~/tmp/gmia-p2a/scripts/p2a_handover_checks.py snapshot --out <临时>/before.json`、事后 `snapshot --out <临时>/after.json` 与 `snapshot-compare` 存证。然后 `cp $G/data/articles.jsonl <临时>/articles.jsonl && bash ~/tmp/gmia-p2a/scripts/p2a_p0_verify.sh ~/tmp/gmia-p2a <P0> <临时>/articles.jsonl`（P0 用 git archive 导出到临时目录、隔离 HOME，只调 `load_articles`/`generate_html`/`_precheck`，打印「前后快照一致」与「P0 生成与预检完成」，退 0；退 5 → A 或 C 在验证期间变了，停，报告用户）。旧 `publish.py` 不读记录（12-02 读 `publish.py:2385-2445` 已核：旧 `_record` 只追加），所以 GMIA 不需要「重建旧记录基线」。`python3 -m pytest tests/ -q -p no:cacheprovider` 在 Kg 的 P0 上绿。`advance --to verified --evidence …`（写上前后四项相同）。
 8. **恢复 crontab 与放行**：
    - 恢复定时行**之前**重读 C 两页及各自 `.gz` 的 sha256，与第 4 项的「处置后摘要」逐个比对；有不同 → 停，不恢复，报告用户。
    - （甲）里处置后 C 与 T_r 的 `pages/<页>` 不同的页：按手册 §5.3 第 8 行，写明旧 GMIA 首发会覆盖什么（旧 `publish.py` 以 A 里的 `pages/<页>` 为底稿，还是重新生成后写 A 与 C），并取得用户当次同意。没写明或没同意 → 不恢复 crontab、不放行，报告用户。【未核：旧 GMIA 首发的覆盖与告警行为】
    - 然后按下面三步（当次同意）恢复 crontab 并放行。旧定时行恢复后，第一个到点的 gmia-daily 会重新往 A 提交并推送（旧行为）。
    - 下面三步当作一个操作连续做（Codex r1 M5／r3）：
    1. 恢复前重核：先核 `ticket status` 里 `stage_at.verified` 距现在还有余量（不足就先 `reverify`）；C 两页四件 sha256 仍＝第 4 项记下的处置后摘要；照第 1 步第 5 项重做进程、cwd、锁扫描（结果写进 evidence）；`crontab -l | sha256sum`＝`CRON_STOPPED`（**当前表恰是停旧版**，没被别人改过；不是 → 停，不整表覆盖）。
-   2. 放行前最后一步恢复 crontab（当次同意）：`crontab ~/backups/crontab.pre-p2a-$U`，读回＝`CRON_RESTORE`；**紧接着** `$LP ticket release --tid <R>`（10 分钟从 `verified` 起算）。
-   3. 读回 `$LP ticket status --tid <R>`：`released` → 完成。release 报错或结果不明 → 读票；仍非终态 → **立即重新装停旧版 crontab 并读回**（旧入口不读票，不能让它在非终态票下跑），再 `ticket reverify --tid <R> --evidence "重新停旧并读回；进程/cwd/锁重核 <时刻>"`（回退票的 reverify 要求 crontab＝停旧版），然后从 8.1 重来（T10 `test_m5_release_failure_after_cron_restore_restops_then_reverifies`）。恢复 crontab 之后会话中断：新会话第一件事读票；读不出票或仍非终态 → 立即重新停旧并读回，再按本项处理。窗口要求离下一个旧 GMIA 定时任务 ≥60 分钟，就是给这种中断留的处置余量；每次 `reverify` 之前都实际重扫进程、cwd、锁，结果写进 evidence。
+   2. 放行前最后一步恢复 crontab 并放行（当次同意），**一条命令**（Codex r3 M5）：
+      `python3 ~/tmp/gmia-p2a/scripts/p2a_handover_checks.py restore-and-release --tid <R> --restore-file ~/backups/crontab.pre-p2a-$U --stopped-file ~/tmp/a-hygiene/p2a/crontab.stopped-$U`
+      它先用固定读端读票（须 `verified`，两文件 sha256＝票里的两个 crontab 摘要），然后 `cron_swap.py install`（当前＝`CRON_STOPPED` → 恢复版）→ 独立读回＝`CRON_RESTORE` → 固定版本 `ticket release --tid <R>`（与 `$LP` 同一固定版本，经可信加载）→ 读回票。退 0＝`released`、crontab＝恢复版。cron_swap 锁忙按 `--busy-retries`（默认 3 次、每次等 60 秒）重试，仍忙或拒绝 → 退 1、表未改、没有放行；cron_swap 退 4（状态不确定）→ 退 2，人工读回。
+   3. 退 1 且输出「已重新装回停旧版」：release 没成功（超 10 分钟、重核不过、读不出票），命令已立即把停旧版装回并读回。照第 1 步第 5 项实际重扫进程、cwd、锁（结果写进 evidence）→ `$LP ticket reverify --tid <R> --evidence "重新停旧并读回；进程/cwd/锁重核 <时刻>"` → 从 8.1 重来。退 2 → 停，人工立即处理（T10 `test_m5_*`）。
+   4. 恢复 crontab 之后会话中断：新会话**第一件事**跑 `python3 ~/tmp/gmia-p2a/scripts/p2a_handover_checks.py restop --tid <R> --stopped-file ~/tmp/a-hygiene/p2a/crontab.stopped-$U --cron-stopped-sha256 <CRON_STOPPED> --cron-restore-sha256 <CRON_RESTORE>`：票已终态 → 退 0，不动；票非终态**或读不出** → 恢复版就装回停旧版并读回，退 1（之后同第 3 项）；表是别的版本或装不回 → 退 2，人工。新会话晚于下一个旧 GMIA 定时任务的启动时刻（旧入口可能已写 C、已往 A 提交）：restop 之后再重读 C 两页四件 sha256 与第 4 项「处置后摘要」比，查 `git -C $A log` 有没有新的 `sync: hedge-fund-research*` 提交；有不同 → 停，报告用户（不 reverify、不重放）。窗口要求离下一个旧 GMIA 定时任务 ≥60 分钟，就是给这种中断留的处置余量；每次 `reverify` 之前都实际重扫进程、cwd、锁，结果写进 evidence。
    - 旧定时行恢复之后第一个到点的 gmia-daily 会重新往 A 提交并推送（旧行为）。
 
 **首发失败（原票已 `released`）**：窗口内按 §2.5 处置；超出窗口 → `ticket open --kind rollback … --follows <原TID>`，其余同上（不走 `supersede`）。

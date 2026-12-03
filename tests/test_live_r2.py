@@ -182,15 +182,19 @@ def test_m1_interrupted_first_init_can_finish(tmp_path):
 
 # ---------------------------------------------------------------- B4 P0 预检失败不能给成功证据
 
-def test_b4_p0_verify_fails_when_precheck_has_problems(tmp_path):
+def test_b4_p0_verify_fails_when_precheck_has_problems(w, tmp_path):
+    abare = tmp_path / "a-origin.git"                          # 快照要读 B（A 的 origin main）
+    subprocess.run(["git", "init", "-q", "--bare", str(abare)], check=True)
+    w.a.git("remote", "add", "origin", str(abare))
+    w.a.git("push", "-q", "origin", "HEAD:refs/heads/main")
     r = Repo(tmp_path / "p0repo")
     sha = r.commit({"publish.py": b"def load_articles():\n    return []\n\ndef generate_html(a):\n    return 'x'\n\n"
                                   b"def _precheck(h, a):\n    return ['total: mismatch']\n"}, "fake P0")
     data = tmp_path / "a.jsonl"
     data.write_text("")
     p = subprocess.run(["bash", str(REPO / "scripts" / "p2a_p0_verify.sh"), str(r.path), sha, str(data)],
-                       capture_output=True, text=True, timeout=120, env={**os.environ, "HOME": str(tmp_path)})
-    assert p.returncode != 0, p.stdout
+                       capture_output=True, text=True, timeout=120, env={**w.env, "HOME": str(tmp_path)})
+    assert p.returncode == 4, p.stdout + p.stderr                  # r3b：脚本自取前后快照，须在测试根里跑
     assert "P0 生成与预检完成" not in p.stdout
 
 

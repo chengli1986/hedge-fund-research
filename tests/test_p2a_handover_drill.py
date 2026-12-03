@@ -102,6 +102,28 @@ class Drill:
         kd.git("reset", "-q", "--hard", self.w.a.git("rev-parse", "HEAD"))
         return kd.commit(files, "T_r legacy")
 
+    def fetch_object_only(self, sha: str) -> None:
+        """清单回退节第 2 项（甲）的「只取对象」命令，从清单逐字取出，只换 A、Kd、T_r 三处（Codex r3 BLOCKER 2）。
+        取完读回：A 的 HEAD、B、index 与工作树快照都不变，对象已在 A。"""
+        import shlex
+        text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
+        line = [x.strip() for x in text.splitlines() if "fetch --no-tags --no-write-fetch-head" in x]
+        assert len(line) == 1, line
+        cmd = line[0].strip("`").replace("~/docs-site", shlex.quote(str(self.w.roots.registry_repo))) \
+            .replace("/home/ubuntu/tmp/ds-pkg1", shlex.quote(str(self.kd))).replace("<T_r>", sha)
+        assert "<" not in cmd and "~" not in cmd, cmd
+        before = (self.w.a.git("rev-parse", "HEAD"), self.w.a.git("ls-remote", "origin", "refs/heads/main"),
+                  self.w.a.git("for-each-ref"))
+        rc, snap0 = self.checks("snapshot")
+        assert rc == 0, snap0
+        p = subprocess.run(["bash", "-c", cmd], env=self.w.env, capture_output=True, text=True, timeout=120)
+        assert p.returncode == 0, p.stderr
+        assert self.w.a.git("cat-file", "-t", sha) == "commit"
+        assert (self.w.a.git("rev-parse", "HEAD"), self.w.a.git("ls-remote", "origin", "refs/heads/main"),
+                self.w.a.git("for-each-ref")) == before                     # 不动 HEAD、B，不建任何引用
+        rc, snap1 = self.checks("snapshot")
+        assert rc == 0 and snap1 == snap0, (snap0, snap1)                  # index 与工作树也不动
+
     # ---- 现场
     def cron(self, b: bytes) -> None:
         (Path(self.w.roots.root) / "crontab.txt").write_bytes(b)
@@ -127,7 +149,7 @@ class Drill:
     def land(self, tid: str, h: str, t: str) -> None:
         tk, roots = self.tk, self.w.roots
         if getattr(self, "kd", None) and self.w.a.git("cat-file", "-t", t, check=False) != "commit":
-            self.w.a.git("fetch", "-q", str(self.kd), t)                     # 把 T 取进 A（V0.8 §5，L-1 之前）
+            self.fetch_object_only(t)                                        # 把 T 取进 A（只取对象，r3 BLOCKER 2）
         n = tk.op_check(roots, tid, op="start", h=h, t=t, r=h)
         self.w.a.git("push", "-q", "-f", "origin", f"{t}:refs/heads/main")    # 推 B
         fd = self.fs.open_lock(tk.op_lock_path(roots, tid, n), create=False)
@@ -490,3 +512,267 @@ def test_r3_checklist_open_command_verbatim(dr):
                                      "wrapper-fetcher-synthesis.sh", "wrapper-candidate-discovery.sh", "--name gmia-"]
     dr.cron(CRON_RESTORE)
     dr.tk.abort(dr.w.roots, t["tid"], evidence="演练完撤票")
+
+
+# ---------------------------------------------------------------- Codex r3 后半段（r3b）
+
+DS_TR = Path("/home/ubuntu/tmp/ds-p2a-tr")          # docs-site fix/live-pages-rollback-tr（只读，git archive 导出）
+AST_VERSION = "0b52a403"                            # a-status 取这一版（回退票证据取自票 preserved）
+DS_GATE = Path("/home/ubuntu/tmp/ds-p2a-gate")      # docs-site fix/live-pages-gate-stopped-window（只读）
+GATE_VERSION = "ffef5daf"                           # cron_swap.py 定名的那一版
+LP_PY = REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub" / "livepub.py"
+
+
+def _lp(dr, *args: str) -> subprocess.CompletedProcess:
+    """固定版本 CLI（vendored＝已安装的 33194de5），与清单 `$LP` 同一入口。"""
+    return subprocess.run([sys.executable, "-I", str(LP_PY), *args, "--a", str(dr.w.roots.registry_repo)],
+                          env=dr.w.env, capture_output=True, text=True, timeout=120)
+
+
+def _export(repo: Path, rev: str, dest: Path, *paths: str) -> Path:
+    if not (repo / ".git").exists() or subprocess.run(["git", "-C", str(repo), "cat-file", "-e", rev + "^{commit}"],
+                                                       capture_output=True).returncode != 0:
+        pytest.skip(f"本机没有 {repo} 或其中没有 {rev}（CI）")
+    dest.mkdir(parents=True, exist_ok=True)
+    arc = subprocess.run(["git", "-C", str(repo), "archive", rev, *paths], capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", str(dest)], input=arc, check=True)
+    return dest
+
+
+A_STATUS = r'''
+import dataclasses, json, sys
+from pathlib import Path
+exp, cfgj = Path(sys.argv[1]), json.loads(sys.argv[2])
+for d in ("tools/a-status", "tools/livepub", "tests/a_status"):
+    sys.path.insert(0, str(exp / d))
+import livestate
+from astat_helpers import FIXED_NOW, build_world
+from a_status.report import Config, Report
+aw = build_world(Path(cfgj["aw"]))
+r = cfgj["roots"]
+roots = livestate.LiveRoots(**{k: (Path(v) if isinstance(v, str) and k != "test" else v) for k, v in r.items()})
+cfg = Config(repo=Path(cfgj["repo"]), deploy=Path(cfgj["deploy"]), cra_repo=aw.cra, cra_expected="",
+             tdrpm_log=aw.tdrpm_log, hirpm_repo=aw.hirpm, hirpm_ref="refs/remotes/origin/docs/dashboard-sync",
+             hirpm_record_path="tools/progress-dashboard/PUBLISH_RECORD.md", crontab_file=aw.crontab,
+             live_roots=roots, target=cfgj["target"])
+text, not_basis = Report(cfg, clock=lambda: FIXED_NOW).build()
+print(text)
+print("NOT_BASIS=" + str(bool(not_basis)))
+'''
+
+
+def _a_status(dr, exp: Path, target: str, n: int) -> str:
+    import dataclasses
+    roots = {k: (str(v) if isinstance(v, Path) else v) for k, v in dataclasses.asdict(dr.w.roots).items()}
+    cfg = {"aw": str(dr.w.tr.parent / f"aw{n}"), "roots": roots, "repo": str(dr.w.roots.registry_repo),
+           "deploy": str(dr.w.c), "target": target}
+    p = subprocess.run([sys.executable, "-I", "-c", A_STATUS, str(exp), json.dumps(cfg)], env=dr.w.env,
+                       capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-3000:]
+    return p.stdout
+
+
+def _verdicts(text: str, page: str) -> list[str]:
+    return [ln for ln in text.splitlines()
+            if f"实时页 {page}：handed_over_kept→not_handed_over" in ln and "H→T" not in ln]
+
+
+def test_r3_blocker2_rollback_chain_object_fetch_needs_supersede_preserve_a_status(dr, tmp_path):
+    """Codex r3 BLOCKER 2：（甲）分支在独立 Kd 与 A 上串跑 check-tr → 只取对象 → ticket needs → 接替 → 保全 →
+    a-status --target T_r（a-status＝docs-site fix/live-pages-rollback-tr 0b52a403 的 git archive 导出）。
+    T_r 只在 Kd 时固定版 `ticket needs` 读不出（所以清单把取对象放在 needs 之前），取对象不动 A 的 HEAD、B、引用、
+    index 与工作树。"""
+    exp = _export(DS_TR, AST_VERSION, tmp_path / f"ds-{AST_VERSION}", "tools/a-status", "tools/livepub",
+                  "tests/a_status/astat_helpers.py", "scripts/inject_counts.py", "scripts/verify-pages.sh",
+                  "metadata/site-paths.json")
+    w, tk, roots = dr.w, dr.tk, dr.w.roots
+    tid = _to_partial_baseline(dr)
+    t_r = dr.make_tr()
+    Repo(dr.kd, init=False).git("branch", "p2a-rollback-20261203T000000Z", t_r)    # 清单：Kd 里给 T_r 建本地分支
+    assert w.a.git("cat-file", "-t", t_r, check=False) != "commit"           # T_r 还只在 Kd
+    r = _open_rollback(dr, tid, t_r)
+    tk.drain(roots, r, wait_s=5)
+    rc, out = dr.checks("check-tr", "--kd", str(dr.kd), "--h", dr.t, "--t", t_r, "--tid", r,
+                        "--pages", ",".join(PAGES))
+    assert rc == 0, out
+    early = _lp(dr, "ticket", "needs", "--H", dr.t, "--T", t_r)
+    assert early.returncode != 0, early.stdout                          # 取对象之前：固定版 needs 从 A 读不到 T_r
+    dr.fetch_object_only(t_r)                                           # 清单（甲）的只取对象命令，逐字
+    needs = _lp(dr, "ticket", "needs", "--H", dr.t, "--T", t_r)
+    assert needs.returncode == 0, needs.stderr
+    assert json.loads(needs.stdout.splitlines()[0]) == sorted(PAGES)    # 恰好两页
+    before = _a_status(dr, exp, t_r, 1)
+    assert _verdicts(before, MAIN) and all("★ 异常" in x for x in _verdicts(before, MAIN)), before[-3000:]
+    tk.supersede(roots, r)
+    tk.preserve(roots, r)
+    after = _a_status(dr, exp, t_r, 2)
+    for p in PAGES:
+        v = _verdicts(after, p)
+        assert v and all("判定「单页切回" in x and "异常" not in x for x in v), after[-4000:]
+    assert w.a.git("rev-parse", "HEAD") == dr.t                         # 全程 A 仍在 H
+    (Path(os.environ.get("P2A_R3B_EVIDENCE_DIR", tmp_path)) / "r3b-blocker2-a-status.txt").write_text(
+        f"a-status 版本 {AST_VERSION}（{DS_TR} git archive）\nneeds 取对象前 rc={early.returncode}: "
+        f"{(early.stdout + early.stderr).strip()[:300]}\nneeds 取对象后: {needs.stdout.strip()}\n\n"
+        f"===== 保全前 =====\n{before}\n===== 保全后 =====\n{after}\n")
+
+
+def test_r3_b4_snapshot_catches_byte_change_that_status_does_not(dr, tmp_path):
+    """Codex r3 B4：A 里已有改动的文件在验证期间又被改——HEAD、status、B 都不变（旧比对看不出），
+    p2a_p0_verify.sh 自己取的前后快照（index＋工作树逐文件 sha256）必须看出来并退 5。"""
+    r = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", "6e9257c^{commit}"])
+    if r.returncode != 0:
+        pytest.skip("本克隆没有 P0（6e9257c）的历史（CI 浅克隆）")
+    w = dr.w
+    f = Path(w.roots.registry_repo) / "metadata" / "site-paths.json"
+    f.write_bytes(f.read_bytes() + b"\n")                               # 先就脏着
+    old_snap = lambda: (w.a.git("rev-parse", "HEAD"), w.a.git("status", "--porcelain"),  # noqa: E731
+                        w.a.git("ls-remote", "origin", "refs/heads/main"), w.c_bytes(MAIN), w.c_bytes(HEALTH))
+    before = old_snap()
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_dashboard_prepublish import ARTICLES
+    data = tmp_path / "articles.jsonl"
+    data.write_text("".join(json.dumps(a, ensure_ascii=False) + "\n" for a in ARTICLES))
+    env = {**w.env, "HOME": str(tmp_path / "home"),
+           "P2A_P0_VERIFY_TEST_BETWEEN": f"printf ' ' >> {f}"}            # 验证期间同一文件又被改（仍是 M）
+    p = subprocess.run(["bash", str(REPO / "scripts" / "p2a_p0_verify.sh"), str(REPO), "6e9257c", str(data)],
+                       capture_output=True, text=True, timeout=300, env=env)
+    assert old_snap() == before                                         # 旧比对（HEAD/status/B/C）看不出
+    assert p.returncode == 5, p.stdout + p.stderr
+    assert "worktree_sha256" in p.stdout and "P0 生成与预检完成" not in p.stdout
+
+
+# ---------------------------------------------------------------- M5：restore-and-release / restop
+
+@pytest.fixture
+def swap(tmp_path):
+    d = _export(DS_GATE, GATE_VERSION, tmp_path / f"gate-{GATE_VERSION}", "tools/site-deploy/cron_swap.py")
+    return d / "tools" / "site-deploy" / "cron_swap.py"
+
+
+def _verified_rollback(dr) -> str:
+    tk, roots = dr.tk, dr.w.roots
+    tid = _to_partial_baseline(dr)
+    t_r = dr.make_tr()
+    r = _open_rollback(dr, tid, t_r)
+    tk.drain(roots, r, wait_s=5)
+    tk.supersede(roots, r)
+    tk.preserve(roots, r)
+    assert dr.admin("scripts/publish_health.py", "--baseline-live") == 0
+    tk.close_disposal(roots, r, wait_s=5)
+    tk.advance(roots, r, "disposed")
+    dr.land(r, dr.t, t_r)
+    tk.advance(roots, r, "registry_restored")
+    dr.dep.git("reset", "-q", "--hard", dr.p0)
+    tk.advance(roots, r, "code_restored")
+    tk.advance(roots, r, "verified", evidence=["x"])
+    return r
+
+
+def _cron_files(dr, tmp_path) -> tuple[Path, Path]:
+    assert Path(dr.w.roots.root) == dr.w.tr / "live"            # 票的 Probes 与 cron_swap 读同一份 TR/live/crontab.txt
+    s, r = tmp_path / "crontab.stopped", tmp_path / "crontab.restore"
+    s.write_bytes(CRON_STOPPED)
+    r.write_bytes(CRON_RESTORE)
+    return s, r
+
+
+def _now_cron(dr) -> bytes:
+    return (Path(dr.w.roots.root) / "crontab.txt").read_bytes()
+
+
+def _rr(dr, swap, s, r, tid, *extra) -> tuple[int, str]:
+    return dr.checks("restore-and-release", "--tid", tid, "--stopped-file", str(s), "--restore-file", str(r),
+                     "--cron-swap", str(swap), *extra)
+
+
+def test_m5_restore_and_release_happy_path(dr, swap, tmp_path):
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    rc, out = _rr(dr, swap, s, rf, r)
+    assert rc == 0, out
+    assert dr.stage(r) == "released" and _now_cron(dr) == CRON_RESTORE
+
+
+def test_m5_release_failure_restops_immediately_then_reverify_and_retry(dr, swap, tmp_path):
+    """release 失败（verified 已超 10 分钟）→ 命令自己立即装回停旧版并读回、退 1；reverify 之后重跑成功。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    p = Path(dr.w.roots.live_state) / "handover-tickets" / f"{r}.json"
+    t = json.loads(p.read_text())
+    t["stage_at"]["verified"] = "2026-01-01T00:00:00.000000Z"
+    p.write_text(json.dumps(t))
+    rc, out = _rr(dr, swap, s, rf, r)
+    assert rc == 1, out
+    assert "已重新装回停旧版" in out and "reverify" in out, out
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(r) == "verified"
+    dr.tk.reverify(dr.w.roots, r, evidence=["重新停旧并读回；进程/cwd/锁重核"])
+    rc, out = _rr(dr, swap, s, rf, r)
+    assert rc == 0, out
+    assert dr.stage(r) == "released" and _now_cron(dr) == CRON_RESTORE
+
+
+def test_m5_cron_swap_busy_leaves_crontab_stopped_and_does_not_release(dr, swap, tmp_path):
+    import fcntl
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    lk = dr.w.tr / "state" / "cron-swap.lock"                  # 测试模式锁＝TR/state/cron-swap.lock
+    lk.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lk, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)                             # switch_a 正持锁推 B／切 A
+    try:
+        rc, out = _rr(dr, swap, s, rf, r, "--wait", "0.3", "--busy-retries", "2")
+    finally:
+        os.close(fd)
+    assert rc == 1 and "锁忙" in out, out
+    assert out.count("cron_swap rc=3") == 2
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(r) == "verified"
+
+
+def test_m5_cron_swap_refuses_when_current_is_not_stopped_version(dr, swap, tmp_path):
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    dr.cron(CRON_STOPPED + b"# someone edited\n")
+    rc, out = _rr(dr, swap, s, rf, r)
+    assert rc == 1 and "拒绝" in out, out
+    assert _now_cron(dr) == CRON_STOPPED + b"# someone edited\n" and dr.stage(r) == "verified"
+
+
+@pytest.mark.parametrize("ticket_state", ["nonterminal", "unreadable"])
+def test_m5_restop_after_session_died_between_restore_and_release(dr, swap, tmp_path, ticket_state):
+    """恢复 crontab 之后会话中断（没来得及 release）：新会话第一步 restop——票非终态或读不出 → 装回停旧版并读回、退 1。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    dr.cron(CRON_RESTORE)                                      # 上个会话恢复了 crontab 后死掉
+    if ticket_state == "unreadable":
+        (Path(dr.w.roots.live_state) / "handover-tickets" / "junk.txt").write_text("x")
+    args = ["restop", "--tid", r, "--stopped-file", str(s), "--cron-swap", str(swap),
+            "--cron-stopped-sha256", dr.fs.sha256_bytes(CRON_STOPPED),
+            "--cron-restore-sha256", dr.fs.sha256_bytes(CRON_RESTORE)]
+    rc, out = dr.checks(*args)
+    assert rc == 1, out
+    assert _now_cron(dr) == CRON_STOPPED
+    if ticket_state == "nonterminal":
+        rc, out = dr.checks(*args)                             # 再跑一次：已是停旧版，幂等
+        assert rc == 1 and "已是停旧版" in out, out
+
+
+def test_m5_restop_does_nothing_when_ticket_released(dr, swap, tmp_path):
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    assert _rr(dr, swap, s, rf, r)[0] == 0
+    rc, out = dr.checks("restop", "--tid", r, "--stopped-file", str(s), "--cron-swap", str(swap),
+                        "--cron-stopped-sha256", dr.fs.sha256_bytes(CRON_STOPPED),
+                        "--cron-restore-sha256", dr.fs.sha256_bytes(CRON_RESTORE))
+    assert rc == 0 and "终态" in out, out
+    assert _now_cron(dr) == CRON_RESTORE
+
+
+def test_r3_checklist_every_crontab_install_goes_through_cron_swap():
+    """主会话 12-03：清单第 1、7 步与回退节里每处安装/恢复 crontab 都写成 cron_swap.py install（不只靠总约定）。"""
+    import re
+    text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
+    bare = re.findall(r"`crontab (?!-l)[^`]*`", text)
+    assert bare == [], bare
+    n = text.count("cron_swap.py install --file")
+    assert n >= 5, n                                  # 停旧装入、交接恢复、撤票恢复、回退重新停旧（＋总约定）
+    assert "restore-and-release --tid <R>" in text and "restop --tid <R>" in text

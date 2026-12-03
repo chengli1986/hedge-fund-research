@@ -98,3 +98,46 @@ def test_guard_resolves_dir_fd_paths(tmp_path):
     finally:
         os.close(fd)
     assert not (target / "gmia-guard-selftest-nodir").exists()
+
+
+# ---------------------------------------------------------------- Codex r3 M8：收集阶段无副作用
+
+IMPORT_AUDIT = r'''
+import importlib, os, sys
+sys.dont_write_bytecode = True
+tests = sys.argv[1]
+sys.path.insert(0, tests)
+sys.path.insert(0, os.path.dirname(tests))
+events = []
+WRITE = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+def hook(ev, args):
+    if ev == "open" and len(args) >= 3:
+        mode, flags = args[1], args[2]
+        if (isinstance(flags, int) and flags & WRITE) or (isinstance(mode, str) and any(c in mode for c in "wax+")):
+            events.append((ev, str(args[0])))
+    elif ev in ("os.mkdir", "os.rename", "os.replace", "os.remove", "os.rmdir", "os.symlink", "os.link",
+                "os.truncate", "os.chmod", "shutil.rmtree", "subprocess.Popen", "os.system", "os.exec",
+                "os.posix_spawn", "os.fork", "socket.connect", "os.kill"):
+        events.append((ev, repr(args)[:200]))
+sys.addaudithook(hook)
+for name in sys.argv[2:]:
+    importlib.import_module(name)
+for e in events:
+    print("EVENT", e)
+print("DONE", len(sys.argv) - 2)
+'''
+
+
+def test_m8_live_test_modules_have_no_import_time_side_effects():
+    """在生产检出里 skip 的实时页用例，收集阶段（import 模块）不得写文件、建目录、起子进程、发信号或连网。
+    逐个 import（不经 conftest）在审计钩子下进行；只允许读。"""
+    import conftest as cf
+    tests = REPO / "tests"
+    mods = sorted(p.stem for p in tests.glob("test_*.py") if p.name.startswith(cf._LIVE_TEST_PREFIXES))
+    assert len(mods) >= 10, mods
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "PUBLISH_SH_TEST_ROOT"))}
+    r = subprocess.run([sys.executable, "-I", "-c", IMPORT_AUDIT, str(tests), *mods], capture_output=True,
+                       text=True, timeout=300, env=env, cwd=str(tests))
+    assert r.returncode == 0, r.stderr[-3000:]
+    assert f"DONE {len(mods)}" in r.stdout, r.stdout[-2000:]
+    assert "EVENT" not in r.stdout, r.stdout[-3000:]

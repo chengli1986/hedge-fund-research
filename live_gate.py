@@ -322,10 +322,20 @@ def nonterminal_tickets(L: Loaded, page: str) -> list:
 def diagnose() -> int:
     """日报 pending 分支的只读诊断（Codex r2 D5）：与发布端同一条可信加载路径（生产：pin 版式、安装根、固定版本
     自检；测试：vendored），然后调固定版本的 `status --json`（纯只读、不拿锁）。不直接执行 pin 的内容。
-    任何一步不成立 → 打「诊断不可用」并返回非 0（调用方只记录，不改原判）。"""
+    任何一步不成立 → 打「诊断不可用」并返回 2；status 跑完（不论它报告的现场是否 ok）→ 打「诊断完成（status rc=N）」并
+    返回 0——status 的非 0 是诊断内容，不是诊断不可用（Codex r3 D5 补证据时发现 run_pipeline 把它误报成「诊断不可用」）。
+    调用方只记录，不改原判。"""
     try:
         L = load(mode_from_env())
-        return int(L.lp.main(["status", "--json"]))
     except Exception as e:  # noqa: BLE001
         print(f"诊断不可用（{type(e).__name__}: {e}）")
         return 2
+    try:
+        rc = int(L.lp.main(["status", "--json"]))
+    except SystemExit as e:
+        rc = int(e.code or 0) if isinstance(e.code, int) or e.code is None else 1
+    except Exception as e:  # noqa: BLE001
+        print(f"诊断不可用（status 出错：{type(e).__name__}: {e}）")
+        return 2
+    print(f"诊断完成（status rc={rc}）")
+    return 0

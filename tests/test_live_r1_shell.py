@@ -76,3 +76,58 @@ def test_d5_diagnostic_never_executes_pin_content_even_in_release_layout(tmp_pat
     out, _ = _daily(tmp_path, str(rel / "livepub.py") + "\n")
     assert not marker.exists(), out
     assert "诊断不可用" in out
+
+
+# ---------------------------------------------------------------- D5（Codex r3）：真实加载入口
+
+def _daily_real_gate(tmp_path, pin_text: str | None, *, test_mode: bool) -> tuple[str, Path]:
+    """同 _daily，但检出里放**真的** live_gate.py（不是缺件导致的导入失败），诊断走它的 load()。
+    生产模式：去掉 pytest 与测试变量，让 mode_from_env 真进入生产分支，在 pin 校验处被拒（不读任何生产文件以外的东西）。"""
+    import shutil
+    home = tmp_path / "home"
+    repo = home / "hedge-fund-research"
+    _daily_layout(repo)
+    shutil.copy(REPO / "live_gate.py", repo / "live_gate.py")
+    if pin_text is not None:
+        (repo / "livepub.pin").write_text(pin_text)
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PYTEST_", "PUBLISH_SH_TEST_ROOT", "GMIA_LIVE_TEST_", "LIVEPAGES_"))}
+    env["HOME"] = str(home)
+    if test_mode:
+        env["PUBLISH_SH_TEST_ROOT"] = str(tmp_path / "tr")
+        env["GMIA_LIVE_TEST_LIVESTATE_DIR"] = str(REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub")
+    p = subprocess.run(["bash", str(REPO / "run_pipeline.sh")], capture_output=True, text=True, env=env, timeout=120)
+    return p.stdout + p.stderr, repo
+
+
+def _daily_layout(repo: Path) -> None:
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "config").mkdir()
+    (repo / "config" / ".last_validated").touch()
+    for n in ("fetch_articles.py", "fetch_content.py", "analyze_articles.py"):
+        (repo / n).write_text("import sys; sys.exit(0)\n")
+    (repo / "publish.py").write_text("import sys; sys.exit(6)\n")
+    for n in ("tag_articles.py", "refine_dates.py", "check_dashboard_html.py"):
+        (repo / "scripts" / n).write_text("import sys; sys.exit(0)\n")
+
+
+@pytest.mark.skipif(os.geteuid() != 1000, reason="生产模式要求 euid=1000（CI runner 不是）")
+def test_d5_r3_external_pin_refused_by_real_loader(tmp_path):
+    rel = tmp_path / "lib" / "releases" / ("a" * 40) / "tools" / "livepub"
+    rel.mkdir(parents=True)
+    marker = tmp_path / "diag-ran"
+    (rel / "livepub.py").write_text(f"open({str(marker)!r}, 'w').write('x')\n")
+    out, _ = _daily_real_gate(tmp_path, str(rel / "livepub.py") + "\n", test_mode=False)
+    assert not marker.exists(), out
+    assert "诊断不可用（RefuseError: livepub.pin 不在" in out and "releases/ 下" in out, out
+    assert "import" not in out.split("诊断不可用", 1)[1].split("\n", 1)[0], out    # 不是导入失败
+
+
+def test_d5_r3_test_mode_diagnose_prints_status_json_via_real_loader(tmp_path):
+    out, _ = _daily_real_gate(tmp_path, None, test_mode=True)
+    assert "Stage4:pending" in out, out
+    assert "诊断不可用" not in out, out
+    start = out.index("{")
+    obj, _end = __import__("json").JSONDecoder().raw_decode(out[start:])
+    assert isinstance(obj, dict) and "pages" in obj, out                   # 固定版本 status --json 的输出
+    assert "诊断完成（status rc=" in out, out
