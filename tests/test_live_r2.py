@@ -104,7 +104,7 @@ def test_m2_resolve_own_short_write_converges(w):
     w.put_c(MAIN, b"<html>drift</html>")
     assert pub(w).rc == 6
     assert res(w, mismatch=True, env={"GMIA_LIVE_TEST_FAULT": "record_short:5"}).rc == 7
-    assert not (w.sd(MAIN) / "records.jsonl").read_bytes().endswith(b"\n")
+    assert (w.sd(MAIN) / "records.jsonl").read_bytes().endswith(b"\n")   # r4：本进程短写当场截回起点
     assert res(w, mismatch=True).rc == 0
     assert sum(1 for r in w.records(MAIN) if r.get("resolve_id")) == 1
     assert pub(w).rc == 0

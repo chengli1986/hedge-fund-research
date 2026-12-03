@@ -190,7 +190,9 @@ def _worktree_digest(a: Path) -> tuple[str, int]:
     """不经 git：A 工作树里（不含 .git）每个条目的类型与内容摘要，排序后整体 sha256。链接不跟随（记目标）。"""
     import stat as _st
     rows = []
-    for dp, dns, fns in os.walk(a, followlinks=False):
+    def fail(e: OSError) -> None:              # Codex r4 MAJOR 6：读不出的目录不能在前后两次都被悄悄略过
+        raise e
+    for dp, dns, fns in os.walk(a, followlinks=False, onerror=fail):
         rel_dir = os.path.relpath(dp, a)
         if rel_dir == ".git" or rel_dir.startswith(".git" + os.sep):
             dns[:] = []
@@ -227,12 +229,21 @@ def snapshot() -> dict:
            "worktree_sha256": wt, "worktree_entries": n,
            "status_sha256": hashlib.sha256(st).hexdigest() if rc_s == 0 else None,
            "origin_main": remote_main(a), "c": {}}
-    for page in live_gate.GMIA_PAGES:
+    import stat as _st
+    for page in live_gate.GMIA_PAGES:          # r4 MAJOR 6：按普通文件或明确缺失采样；链接等 → 失败（不跟随）
         for name in (page, page + ".gz"):
             try:
-                out["c"][name] = hashlib.sha256((c / name).read_bytes()).hexdigest()
+                st = os.lstat(c / name)
             except FileNotFoundError:
                 out["c"][name] = "absent"
+                continue
+            if not _st.S_ISREG(st.st_mode):
+                raise OSError(f"C/{name} 不是普通文件（链接等）")
+            fd = os.open(c / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as fh:
+                if not _st.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                    raise OSError(f"C/{name} 不是普通文件")
+                out["c"][name] = hashlib.sha256(fh.read()).hexdigest()
     return out
 
 
@@ -440,8 +451,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "snapshot":
         try:
             snap = snapshot()
-        except live_gate.LiveError as e:
-            print(f"STOP: 读不出：{e}")
+        except (live_gate.LiveError, OSError) as e:
+            print(f"STOP: 快照读不全：{type(e).__name__}: {e}")
             return 1
         text = json.dumps(snap, ensure_ascii=False, sort_keys=True, indent=1)
         if args.out:

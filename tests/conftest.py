@@ -298,5 +298,8 @@ def pytest_collection_modifyitems(config, items):
         return
     skip = pytest.mark.skip(reason="生产检出里不跑实时页写入类用例（会写测试根状态/C/锁或起子进程）；在 Kg 与 CI 覆盖")
     for item in items:
-        if os.path.basename(str(item.fspath)).startswith(_LIVE_TEST_PREFIXES):
+        # Codex r4 MAJOR 5：写预览的用例（都经 preview_dir 夹具；publish_html 以 dir_fd＋相对名写暂存件，审计钩子按 cwd
+        # 解析会误判成写生产检出）也一并 skip，守卫本身不开任何名字豁免
+        if os.path.basename(str(item.fspath)).startswith(_LIVE_TEST_PREFIXES) or \
+                "preview_dir" in getattr(item, "fixturenames", ()):
             item.add_marker(skip)

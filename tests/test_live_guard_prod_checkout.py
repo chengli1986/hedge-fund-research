@@ -33,14 +33,17 @@ def test_relative_tracked_write_still_blocked():
     os.chdir(R)
     open("publish.py", "w").write("relative write")
 
-def test_dir_fd_preview_temp_is_allowed(tmp_path):
-    d = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        fd = os.open(f".page.html.tmp{os.getpid()}", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=d)
-        os.close(fd)
-    finally:
-        os.close(d)
-    assert (tmp_path / f".page.html.tmp{os.getpid()}").exists()
+def test_relative_hidden_temp_name_write_blocked():
+    os.chdir(R)
+    open(f".page.html.tmp{os.getpid()}", "w").write("x")
+
+def test_write_through_link_to_checkout_blocked(tmp_path):
+    lnk = tmp_path / "lnk"
+    os.symlink(R / "publish.py", lnk)
+    open(lnk, "w").write("through link")
+
+def test_preview_writer_is_skipped(preview_dir):
+    (R / "publish.py").write_text("preview test wrote")
 
 def test_dir_fd_rename_into_checkout():
     (R / "tests" / "__pycache__").mkdir(exist_ok=True)
@@ -86,7 +89,10 @@ def test_tracked_files_and_git_dir_are_protected_in_production_checkout(checkout
     assert "FAILED tests/test_inner.py::test_dir_fd_rename_into_checkout" in out, out[-3000:]
     assert "PASSED tests/test_inner.py::test_write_pycache_is_allowed" in out, out[-3000:]
     assert "FAILED tests/test_inner.py::test_relative_tracked_write_still_blocked" in out, out[-3000:]
-    assert "PASSED tests/test_inner.py::test_dir_fd_preview_temp_is_allowed" in out, out[-3000:]   # r3b M8 发现
+    assert "FAILED tests/test_inner.py::test_relative_hidden_temp_name_write_blocked" in out, out[-3000:]   # r4 MAJOR 5
+    assert "FAILED tests/test_inner.py::test_write_through_link_to_checkout_blocked" in out, out[-3000:]
+    assert "PASSED tests/test_inner.py::test_preview_writer_is_skipped" not in out, out[-3000:]
+    assert not list(checkout.glob(".page.html.tmp*"))
     assert "SKIPPED" in out and "test_live_dummy.py" in out and "生产检出里不跑实时页写入类用例" in out, out[-3000:]
     assert (checkout / "publish.py").read_text() == "ORIGINAL\n"
     assert not (checkout / "planted.py").exists()

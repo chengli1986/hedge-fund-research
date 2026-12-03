@@ -93,8 +93,8 @@ def test_m2_own_short_write_then_foreign_bytes_not_cut(w):
 def test_m2_fsync_failure_after_cut_is_6_then_converges(w):
     """截尾之后 fsync 失败 → 6（日志保留）；同参数重跑收敛成恰好一行本 RID 记录。"""
     w.put_c(MAIN, b"<html>drift</html>")
-    assert res(w, mismatch=True, env={"GMIA_LIVE_TEST_FAULT": "record_short:5"}).rc == 7
-    assert res(w, mismatch=True, env={"GMIA_LIVE_TEST_FAULT": "records_cut_fsync:5"}).rc == 6
+    # r4：短写当场在同一 fd 上截回起点；截回后的 fsync 失败 → 6（状态不明），重跑收敛
+    assert res(w, mismatch=True, env={"GMIA_LIVE_TEST_FAULT": "record_short:5,records_cut_fsync:5"}).rc == 6
     assert _pending(w) and _pending(w)[0]["phase"] == "acted"
     assert res(w, mismatch=True).rc == 0
     rid = [r for r in w.records(MAIN) if r.get("resolve_id")]

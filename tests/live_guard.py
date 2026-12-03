@@ -105,21 +105,6 @@ def _hit(p, dir_fd=None, follow: bool = True) -> str | None:
     return None
 
 
-_DIR_FD_TEMP = __import__("re").compile(r"^\.[^/]+\.(?:tmp|old)[0-9]+$")
-
-
-def _is_dir_fd_temp_name(path) -> bool:
-    """publish_html 的预览暂存件 `.<名>.tmp<pid>`／`.<名>.old<pid>` 经目录 fd 以相对名打开（Codex r2 B1 的 dir_fd 写法）。
-    open 事件不带 dir_fd，按 cwd 解析会把它误判成写生产检出根（Codex r3 M8 补证据时在合成生产检出里跑月度命令发现：
-    test_dashboard_prepublish 被拦，月度 profile-refresh 的 pytest 会因此失败）。只放开这一种「单级、隐藏、以
-    .tmp/.old＋数字结尾」的相对名：它不可能是跟踪文件；预览目录本身由 publish_html 逐级 O_NOFOLLOW 打开并限制在预览根下。"""
-    try:
-        s = os.fsdecode(path)
-    except Exception:  # noqa: BLE001
-        return False
-    return not os.path.isabs(s) and "/" not in s and bool(_DIR_FD_TEMP.fullmatch(s))
-
-
 def _hook(event: str, args: tuple) -> None:
     if event == "open":
         try:
@@ -131,8 +116,6 @@ def _hook(event: str, args: tuple) -> None:
             writing = True
         if isinstance(flags, int) and flags & _WRITE_FLAGS:
             writing = True
-        if writing and _is_dir_fd_temp_name(path):
-            return
         if writing:
             h = _hit(path)
             if h:
