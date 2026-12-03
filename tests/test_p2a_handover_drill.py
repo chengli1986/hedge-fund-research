@@ -948,6 +948,67 @@ def test_r6_restore_and_release_refuses_old_ticket_when_newer_ticket_exists(dr, 
     assert _now_cron(dr) == CRON_STOPPED and dr.stage(t2["tid"]) == "verified"
 
 
+def _newer_ticket_like(dr, r: str) -> dict:
+    from datetime import datetime, timedelta, timezone
+    d = Path(dr.w.roots.live_state) / "handover-tickets"
+    t = json.loads((d / f"{r}.json").read_text())
+    later = datetime.strptime(t["created_utc"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc) + timedelta(minutes=5)
+    return dict(t, tid=f"{t['kind']}-{later.strftime('%Y%m%dT%H%M%SZ')}-0d0e0f", stage="verified",
+                created_utc=later.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
+
+
+def test_r6b_released_restore_is_mutually_exclusive_with_ticket_creation(dr, swap, tmp_path):
+    """Codex r6 MAJOR：旧 released 票的恢复命令先过入口「最新票」检查，等锁期间新票落盘（建票端持票目录锁）→
+    拿到锁后必须重核、拒绝，表保持停旧。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    assert _rr(dr, swap, s, rf, r)[0] == 0 and dr.stage(r) == "released"
+    dr.cron(CRON_STOPPED)
+    tdir = Path(dr.w.roots.live_state) / "handover-tickets"
+    fd = dr.fs.open_lock(tdir / ".lock")
+    import fcntl
+    fcntl.flock(fd, fcntl.LOCK_EX)                             # 建票端：持票目录锁、正在建新票
+    p = subprocess.Popen([sys.executable, str(REPO / "scripts" / "p2a_handover_checks.py"), "restore-and-release",
+                          "--tid", r, "--stopped-file", str(s), "--restore-file", str(rf), "--cron-swap", str(swap),
+                          "--wait", "20"],
+                         env={**dr.w.env, "P2A_CHECKS_TEST_NOW": SAFE_NOW, "PYTHONUNBUFFERED": "1"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=dr.w.tr)
+    lines = []
+    try:
+        for ln in p.stdout:                                    # 等旧命令过了入口检查
+            lines.append(ln)
+            if "等票目录锁" in ln:
+                break
+        t2 = _newer_ticket_like(dr, r)
+        (tdir / f"{t2['tid']}.json").write_text(json.dumps(t2))   # 新票在旧命令等锁时落盘
+    finally:
+        os.close(fd)
+    rest, _ = p.communicate(timeout=120)
+    out = "".join(lines) + rest
+    assert p.returncode == 1 and "更新的票" in out, out
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(t2["tid"]) == "verified"
+
+
+def test_r6b_readback_after_install_uses_wait_and_busy_is_exit_4(dr, swap, tmp_path):
+    """Codex r6 MEDIUM：安装后读回用调用方的 --wait；cron-swap 锁仍被占（安装子进程在途）→ 退 4，不放行。"""
+    r = _verified_rollback(dr)
+    s, rf = _cron_files(dr, tmp_path)
+    lk = dr.w.tr / "state" / "cron-swap.lock"
+    fake = tmp_path / "cron_swap_inflight.py"
+    fake.write_text(
+        "import subprocess, sys\n"
+        f"rc = subprocess.run([sys.executable, '-I', {str(swap)!r}] + sys.argv[1:]).returncode\n"
+        "holder = ('import fcntl, os, time; fd = os.open(%r, os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX); '\n"
+        f"          'open(%r, \"w\").close(); time.sleep(8)') % ({str(lk)!r}, {str(tmp_path / 'held')!r})\n"
+        "subprocess.Popen([sys.executable, '-c', holder], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "import os, time\n"
+        f"while not os.path.exists({str(tmp_path / 'held')!r}): time.sleep(0.05)\n"
+        "sys.exit(rc)\n")
+    rc, out = _rr(dr, fake, s, rf, r, "--wait", "0.5")
+    assert rc == 4, out
+    assert dr.stage(r) == "verified", out
+
+
 def test_r4_checklist_check_tr_is_inside_pre_supersede_checks():
     """Codex r4 BLOCKER：check-tr 在接替前核对清单内（supersede 那一条之前）。"""
     text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
