@@ -59,8 +59,8 @@ def old_code_write(page: Path, html: str) -> None:
 
 
 class Drill:
-    def __init__(self, tmp: Path):
-        self.w = World(tmp, registry="legacy")
+    def __init__(self, tmp: Path, extra: dict | None = None):
+        self.w = World(tmp, registry="legacy", extra=extra)
         w = self.w
         self.tk = sys.modules["tickets"]
         self.fs = w.L.fs
@@ -572,6 +572,66 @@ def _a_status(dr, exp: Path, target: str, n: int) -> str:
                        capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stdout[-2000:] + p.stderr[-3000:]
     return p.stdout
+
+
+A_STATUS_CLI = r'''
+import dataclasses, json, sys
+from pathlib import Path
+exp, cfgj = Path(sys.argv[1]), json.loads(sys.argv[2])
+for d in ("tools/a-status", "tools/livepub", "tests/a_status"):
+    sys.path.insert(0, str(exp / d))
+import livestate
+from astat_helpers import build_world
+from a_status import cli
+aw = build_world(Path(cfgj["aw"]))
+r = cfgj["roots"]
+roots = livestate.LiveRoots(**{k: (Path(v) if isinstance(v, str) and k != "test" else v) for k, v in r.items()})
+cli.live_roots_for = lambda repo: dataclasses.replace(roots, registry_repo=repo)   # 只把实时页根换成测试根
+argv = ["--repo", cfgj["repo"], "--deploy", cfgj["deploy"], "--cra-repo", str(aw.cra), "--cra-expected", "",
+        "--tdrpm-log", str(aw.tdrpm_log), "--hirpm-repo", str(aw.hirpm), "--crontab-file", str(aw.crontab),
+        "--target", cfgj["target"]]
+sys.exit(cli.main(argv))
+'''
+
+
+def _a_status_cli(dr, exp: Path, target: str, n: int) -> tuple[int, str]:
+    """清单「保全后验收」的 a-status-report CLI（cli.main，参数同清单；只把实时页根从生产换成测试根）。"""
+    import dataclasses
+    roots = {k: (str(v) if isinstance(v, Path) else v) for k, v in dataclasses.asdict(dr.w.roots).items()}
+    cfg = {"aw": str(dr.w.tr.parent / f"awcli{n}"), "roots": roots, "repo": str(dr.w.roots.registry_repo),
+           "deploy": str(dr.w.c), "target": target}
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", A_STATUS_CLI, str(exp), json.dumps(cfg)], env=dr.w.env,
+                       capture_output=True, text=True, timeout=300)
+    return p.returncode, p.stdout + p.stderr
+
+
+def test_r4_blocker_a_status_cli_exit_0_with_real_guard_in_h(tmp_path):
+    """Codex r4 BLOCKER：H 带真实发布守卫（docs-site 0b52a403 的 scripts/verify-pages.sh）时，清单「保全后验收」的
+    a-status-report CLI 退出 0、两页判「单页切回」、没有「不能作为推送依据」。check-tr 在 supersede 之前。"""
+    exp = _export(DS_TR, AST_VERSION, tmp_path / f"ds-{AST_VERSION}", "tools/a-status", "tools/livepub",
+                  "tests/a_status/astat_helpers.py", "scripts/inject_counts.py", "scripts/verify-pages.sh",
+                  "metadata/site-paths.json")
+    guard = (exp / "scripts" / "verify-pages.sh").read_bytes()
+    dr = Drill(tmp_path / "d", extra={"scripts/verify-pages.sh": guard})
+    tk, roots = dr.tk, dr.w.roots
+    tid = _to_partial_baseline(dr)
+    t_r = dr.make_tr()
+    r = _open_rollback(dr, tid, t_r)
+    tk.drain(roots, r, wait_s=5)
+    rc, out = dr.checks("check-tr", "--kd", str(dr.kd), "--h", dr.t, "--t", t_r, "--tid", r,
+                        "--pages", ",".join(PAGES))
+    assert rc == 0, out                                                 # ④ 在接替之前
+    dr.fetch_object_only(t_r)
+    tk.supersede(roots, r)
+    tk.preserve(roots, r)
+    rc, text = _a_status_cli(dr, exp, t_r, 1)
+    (Path(os.environ.get("P2A_R3B_EVIDENCE_DIR", tmp_path)) / "r4-blocker-a-status-cli.txt").write_text(
+        f"a-status 版本 {AST_VERSION}；CLI 退出码 {rc}\n{text}")
+    assert rc == 0, text[-4000:]
+    assert "不能作为推送依据" not in text
+    for p in PAGES:
+        v = _verdicts(text, p)
+        assert v and all("判定「单页切回" in x and "异常" not in x for x in v), text[-4000:]
 
 
 def _verdicts(text: str, page: str) -> list[str]:

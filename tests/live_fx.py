@@ -88,7 +88,7 @@ class Repo:
 class World:
     """一个 GMIA 测试根：夹具 A（site-paths＋登记＋4 页）、C（两页旧字节）、可选 direct_c 登记与底稿。"""
 
-    def __init__(self, tmp: Path, *, registry: str = "kept", c_body: dict | None = None):
+    def __init__(self, tmp: Path, *, registry: str = "kept", c_body: dict | None = None, extra: dict | None = None):
         self.tr = Path(os.path.realpath(tmp)) / "tr"
         self.tr.mkdir(parents=True, exist_ok=True)
         self.env = {**_clean_env(), "PUBLISH_SH_TEST_ROOT": str(self.tr),
@@ -102,6 +102,7 @@ class World:
         self.files = {"metadata/site-paths.json": site_paths(), "metadata/live-pages.json": registry_bytes()}
         for p in LIVE_PAGES:
             self.files["pages/" + p] = f"<html>{p} frozen</html>\n".encode()
+        self.files.update(extra or {})                     # r4：例如真实发布守卫 scripts/verify-pages.sh
         self.h = self.a.commit(self.files, "H legacy")
         self.t = None
         if registry == "kept":
