@@ -384,8 +384,6 @@ def _b2_setup(dr, tmp_path, monkeypatch, clock: str):
     import hashlib
     import importlib.util
     import tarfile
-    if not (A_LIVE / ".git").exists() or not S_LIVEPUB.exists():
-        pytest.skip("本机没有文档站 A 或已安装的 livepub S（CI）：真实闸门联跑只在 EC2 跑")
     exp = tmp_path / "a-export"
     exp.mkdir()
     r = subprocess.run(["git", "-C", str(A_LIVE), "--no-optional-locks", "archive", "--format=tar", "HEAD",
@@ -423,8 +421,22 @@ def _b2_setup(dr, tmp_path, monkeypatch, clock: str):
     wrapper.write_text(B2_GATE_WRAPPER.format(gate=str(gate_src), cron=str(cron), a=str(dr.w.roots.registry_repo),
                                               livepub=str(S_LIVEPUB), tr=str(dr.w.tr),
                                               extra=["--at", "2026-12-03T03:30Z"] if clock == "fixed" else []))
-    for k in [k for k in os.environ if k.startswith("PYTEST")]:
-        monkeypatch.delenv(k, raising=False)               # 子进程 livepub 不能以为自己在 pytest 下
+    if clock == "live":
+        # 真实时钟：闸门会因真实时刻（如 seafile 偶数点 :25）正当拒绝——那不是被测行为。先用恢复版 crontab 在
+        # 「现在」「现在＋2 分钟」各问一次真实闸门（无停旧标记，不读票），不在窗口内就 skip 并写明原因。
+        from datetime import datetime, timedelta, timezone
+        rfile = tmp_path / "crontab.restore.txt"
+        rfile.write_bytes(restore)
+        for dt in (0, 2):
+            at = (datetime.now(timezone.utc) + timedelta(minutes=dt)).strftime("%Y-%m-%dT%H:%MZ")
+            pw = tmp_path / f"gate_precheck_{dt}.py"
+            pw.write_text(B2_GATE_WRAPPER.format(gate=str(gate_src), cron=str(rfile), a=str(dr.w.roots.registry_repo),
+                                                 livepub=str(S_LIVEPUB), tr=str(dr.w.tr), extra=["--at", at]))
+            r = subprocess.run([sys.executable, str(pw)], capture_output=True, text=True, timeout=60)
+            if r.returncode != 0:
+                pytest.skip(f"真实时刻 {at} 不在闸门窗口内（恢复版 crontab 本身就被拒）：{r.stdout.strip().splitlines()[-2:]}")
+    # 不删 PYTEST*：switch_a 在 pytest 下自查「cron-swap 锁不是生产目录、crontab 来源不是 crontab -l」（Codex b2-r1 MAJOR）；
+    # livepub 子进程只拿 HOME/PATH/LANG＋显式测试根，不受影响。
     monkeypatch.setenv("PUBLISH_SH_TEST_ROOT", str(dr.w.tr))
     monkeypatch.setattr(sw, "CRONTAB_ARGV", ["cat", str(cron)])
     monkeypatch.setattr(sw, "CRON_LOCK", str(dr.w.tr / "state" / "cron-swap.lock"))
@@ -450,23 +462,27 @@ def _b2_start_interrupt_resume(dr, sw, monkeypatch, capsys, tmp_path, h, t, tid)
     assert sw.main(["start", t, h, h, str(commits), "--ticket", tid]) == 1
     out = capsys.readouterr().out
     monkeypatch.setattr(sw, "step_ff", real)
-    assert out.count("GATE PASS") == 2 and out.count("approved stop window") == 2 and tid in out, out
+    assert out.count("GATE PASS") == 2 and out.count(f"stopped under ticket {tid} ") == 2, out
     rec = sorted(Path(sw.RECORDS).glob("*/record.json"), key=lambda p: p.stat().st_mtime)[-1]
     assert json.loads(rec.read_text())["stage"] == "pushed"
     assert dr.w.a.git("ls-remote", "origin", "refs/heads/main").split()[0] == t
     assert dr.w.a.git("rev-parse", "HEAD") == h
     rc = sw.main(["resume", str(rec)])
     out = capsys.readouterr().out
-    assert rc == 0 and "approved stop window" in out and "DONE verified" in out, out
+    assert rc == 0 and "DONE verified" in out, out
+    assert out.count("GATE PASS") == 1 and f"stopped under ticket {tid} " in out, out   # Codex b2-r1 MEDIUM
     assert dr.w.a.git("rev-parse", "HEAD") == t
     assert [o["state"] for o in dr.tk._read(dr.w.roots, tid)["ops"]] == ["done"]
 
 
 @pytest.mark.parametrize("clock", ["fixed", "live"])
-def test_b2_real_deploy_gate_accepts_approved_stop_window(dr, tmp_path, monkeypatch, capsys, clock):
+def test_b2_real_deploy_gate_accepts_approved_stop_window(tmp_path, monkeypatch, capsys, clock):
     """B2（清单第 0 步开窗硬条件的回归）：A 里真实的 deploy_gate／switch_a，在停旧版 crontab＋获批停旧窗口的票下，
     正向（handover：start 中断 → resume → 登记落地）与回退（rollback 接替：start 中断 → resume → 落回 legacy）都走通；
     对照：crontab 与票里停旧版摘要不符 → 真实闸门拒绝，B、A 不动。clock＝fixed（--at）／live（真实时刻＋/proc 扫描）。"""
+    if not (A_LIVE / ".git").exists() or not S_LIVEPUB.exists():   # 在建 Drill 之前判（Codex b2-r1 MEDIUM）
+        pytest.skip("本机没有文档站 A 或已安装的 livepub S（CI）：真实闸门联跑只在 EC2 跑")
+    dr = Drill(tmp_path)
     tk, roots = dr.tk, dr.w.roots
     sw, stopped_sha, restore_sha, restore = _b2_setup(dr, tmp_path, monkeypatch, clock)
 
