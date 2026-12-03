@@ -90,8 +90,7 @@ def _run_diag(tmp_path, publish_rc, pin="ok", diag_rc=0):
     pin file; "unreadable" = pin file is a directory (cat fails).
     """
     diag_marker = tmp_path / "diag-ran"
-    diag = tmp_path / "lib" / "releases" / ("a" * 40) / "tools" / "livepub" / "livepub.py"   # pin 的版式（D5）
-    diag.parent.mkdir(parents=True)
+    diag = tmp_path / "live_gate_stub_unused.py"   # r2 D5：诊断走仓里的 live_gate.diagnose()，见下
     diag.write_text(
         "import sys\n"
         f"open({str(diag_marker)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
@@ -99,10 +98,13 @@ def _run_diag(tmp_path, publish_rc, pin="ok", diag_rc=0):
     # _run builds the repo itself; pre-create the pin in the same fake home.
     repo = tmp_path / "home" / "hedge-fund-research"
     repo.mkdir(parents=True)
-    if pin == "ok":
-        (repo / "livepub.pin").write_text(str(diag) + "\n")
+    if pin == "ok":       # 仓里的 live_gate 替身：记录诊断被调用、返回 diag_rc
+        (repo / "live_gate.py").write_text(
+            "def diagnose():\n"
+            f"    open({str(diag_marker)!r}, 'w').write('status --json')\n"
+            f"    return {diag_rc}\n")
     elif pin == "unreadable":
-        (repo / "livepub.pin").mkdir()
+        (repo / "live_gate.py").mkdir()
     rc, out, stage5 = _run(tmp_path, publish_rc=publish_rc)
     return rc, out, stage5, diag_marker
 

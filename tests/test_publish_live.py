@@ -64,14 +64,16 @@ def test_old_env_driven_state_root_is_gone():
 def test_preview_path_goes_straight_to_publish_html(w, tmp_path, monkeypatch):
     called = []
     monkeypatch.setattr(publish, "publish_html", lambda p, h: called.append(p) or p)
-    out = tmp_path / "preview" / MAIN
+    out = w.tr / "preview" / MAIN
     r = publish.publish_live(out, "<html>x</html>", env=w.env)
     assert r.rc == 0 and r.preview and called == [out]
     assert not list((w.sd(MAIN) / "runs").glob("*.json"))
 
 
-def test_preview_failure_propagates(w, tmp_path):
-    out = tmp_path / "no-such-dir-is-a-file"
+def test_preview_failure_propagates(w, monkeypatch):
+    monkeypatch.setenv("PUBLISH_SH_TEST_ROOT", str(w.tr))
+    (w.tr / "preview").mkdir(exist_ok=True)
+    out = w.tr / "preview" / "no-such-dir-is-a-file"
     out.write_text("x")
     with pytest.raises(OSError):
         publish.publish_live(out / MAIN, "<html>x</html>", env=w.env)

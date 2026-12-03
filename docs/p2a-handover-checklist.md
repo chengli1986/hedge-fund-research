@@ -13,12 +13,13 @@
 **窗口**（V0.8 §2.1 沿用＋设计 §7）：离下一个 GMIA 定时任务 ≥60 分钟、离表 E 下一个 A 写入者 ≥60 分钟、`deploy_gate.py --min-lead 15` 通过。GMIA 各行 UTC 时刻（crontab 12-02 实读）：:100 周六 18:00、:103 每天 18:30、:86 每天 19:30、:88 每天 19:45（运行约 6～12 分钟，`ops-status.jsonl` 实测 382/740/577 秒）、:94 每天 20:30、:164 每天 20:50（约 1 秒）、:134 每天 21:02、:96 周六 22:05、:153 周日 23:20、:159 每月 1 日 23:40、:92 每天 01:03（timeout 960 秒）、:125 每月 1 日 01:20。表 E 研报：每天 09:00，工作日 13:05/13:20，周一 00:45。**建议窗口**：北京时间 10:30～15:30（02:30～07:30Z）之间连续 2 小时；12-03（周四）或 12-04（周五）都可。
 
 ### 第 0 步（同意前，只读）
+- docs-site 两项前置都已进 A：`git -C $A merge-base --is-ancestor <fix/live-pages-gate-stopped-window 合并提交> HEAD` 与 `… <fix/live-pages-rollback-tr 合并提交> HEAD` 都成立；任一不成立 → 不开窗口。
 - livepub 已安装且自检过：`$LP status`（退出 0），`$LP ticket status`（没有非终态票）。
 - GMIA PR 已过审，锁定审定 SHA `S_g`；Kg 全量测试绿。
 - A：`git -C $A --no-optional-locks status --porcelain -- pages/hedge-fund-research.html pages/hedge-fund-research-health.html metadata/live-pages.json` 为空；`git -C $A rev-parse HEAD`＝`ls-remote origin refs/heads/main`（A＝B，记 H）；a-status 报告无 `local_ahead`、无冻结告警。
 - G：`git -C $G --no-optional-locks status --porcelain` 为空、`rev-parse HEAD`＝`ls-remote origin refs/heads/main`（记 P0；有未推提交先报告用户，不在窗口里处理）。
 - 其他 GMIA 检出清单（§3.4「GMIA 人工运行旧检出」证据）：12-02 实查只有 `$G` 一个 git 检出（`git worktree list` 只有 main）；另有两份导出树 `/tmp/claude-1000/-home-ubuntu/1f08959b-d1eb-4b9b-9e5d-b39d014cff66/scratchpad/{pr4-clean-662c5e3,main-73f68f5}/`（含旧 `publish_health.py`，可被人工运行）；`~/software-copyright-materials/hedge-fund-research` 只是材料，没有代码。当天重跑 `find / -xdev -name publish_health.py -not -path '/proc/*' 2>/dev/null` 与 `find ~/ -maxdepth 3 -path '*docs-site*' -name publish.sh` 并列入同意请求。
-- **候选 T**（Codex r1 必核项 12）：同意请求前在 Kd 用当时的 origin/main 作 H 跑 `make_registry_commit.py --dry-run` 得到候选 diff 放进同意请求；第 1′ 步按停旧后的实际 H 正式生成 T，H 变了或 diff 不同 → 重新给用户看并确认。
+- **候选 T**（Codex r1 必核项 12；r2：脚本核 H 两页树项须是普通文件，checker 用 Kd 中**锁定 SHA**（默认＝H）的版本导出后跑；H/T 实证、单文件 diff、两页有效变化、checker 原始输出在交接当天生成并写进交接记录）：同意请求前在 Kd 用当时的 origin/main 作 H 跑 `make_registry_commit.py --dry-run` 得到候选 diff 放进同意请求；第 1′ 步按停旧后的实际 H 正式生成 T，H 变了或 diff 不同 → 重新给用户看并确认。
 - **同意请求**（一次，列全）：窗口起止与截止时刻；停旧的 6 行原文与备份路径；GMIA 部署 SHA 与部署方式（实现选择第 11 条）；登记提交 T 的 diff（实现选择第 12 条）、V0.8 L-1 要列的 D、待推集合、截止时刻、「把 T 取进 A」；票的种类、页面、H、T、获批操作 `start,resume`；`--baseline-live` 两次；第 7 步恢复 crontab；第 9 步手工首发两次（建议，见下）；回退路径；用户确认此刻没有 HIRPM/TDRPM 发布或部署会话、没有人工运行 GMIA。
 
 ### 第 1 步 停旧（建票前；**改 crontab 须当次同意**）
@@ -29,7 +30,7 @@
 
 | 行 | 任务 | 写什么（代码依据） | 判定 |
 |---|---|---|---|
-| :86 | gmia-nightly-test 19:30 | 在 `$G` 跑 pytest（`-m nightly`），pytest 自己写 `.pytest_cache`（全局忽略）；测试模式由 conftest 的 `PUBLISH_SH_TEST_ROOT` 决定，审计钩子拦生产写 | 不写跟踪文件、不写 C → 保留；窗口离它 ≥60 分钟 |
+| :86 | gmia-nightly-test 19:30 | 在 `$G` 跑 pytest（`-m nightly`），pytest 自己写 `.pytest_cache`（全局忽略）；**实时页写入类用例在生产检出里一律 skip**（conftest 按检出路径判定，在 Kg/CI 覆盖），审计钩子只是尽力而为的第二道防线，不作为「不写生产」的依据 | 不写跟踪文件、不写 C → 保留；窗口离它 ≥60 分钟 |
 | :94 | gmia-fetcher-health 20:30 | `logs/gmia-fetcher-health.json`（`STATE_FILE`，原子写）、`config/inspection_state.json`（被忽略）、`logs/entrypoint-validation.json`；正文探测走 `isolated_content_dir` | 保留 |
 | :96 | gmia-content-audit 周六 22:05 | `logs/content-audit/`（`REPORT_DIR`、`BASELINE_DIR`） | 保留 |
 | :134 | gmia-liveness-audit 21:02 | `logs/liveness-alerted.json`（`ALERT_STATE`）；读 `crontab -l` | 保留（停旧期间它会看到 6 行被注释，可能报「任务缺失」类告警，属预期） |
@@ -69,7 +70,7 @@ $LP ticket open --kind handover \
 
 ### 第 3′ 步 进入 `deploying`（**部署之前**，R7-B4）
 - 紧邻重核（R7-B3「部署前紧邻重核一次」）：第 1 步第 5 项的进程、cwd、锁扫描再做一遍；G 仍＝P0 且干净；`deploy_gate.py --min-lead 15` 通过。
-- **前置依赖（Codex P2a 代码 r1 B2）**：停旧后 crontab 里 `gmia-daily`、`gmia-health-page`、`gmia-profile-refresh` 三行是注释，现行 `deploy_gate` 解析时跳过注释、缺必备任务即退 1——**第 3′ 步与第 5 步（switch_a 内部还会再跑闸门）在现行代码下必拒绝**。依赖 docs-site 分支 `fix/live-pages-gate-stopped-window`（deploy_gate 认可**获批停旧窗口**：有覆盖两页的非终态票、当前 crontab sha256＝票里的停旧版摘要、被注释的恰好是第 1 步那 6 个任务名时，认可这几行已停；其余时间、任务、进程检查照常）。**该分支合入 docs-site main 且 A 已取到之前，不开交接窗口**；第 0 步核 A 里 `tools/site-deploy/deploy_gate.py` 已含该支持（T10 留有用真实 deploy_gate 的用例骨架，合入后启用）。
+- **前置依赖（Codex P2a 代码 r1 B2）**：停旧后 crontab 里 `gmia-daily`、`gmia-health-page`、`gmia-profile-refresh` 三行是注释，现行 `deploy_gate` 解析时跳过注释、缺必备任务即退 1——**第 3′ 步与第 5 步（switch_a 内部还会再跑闸门）在现行代码下必拒绝**。依赖 docs-site 分支 `fix/live-pages-gate-stopped-window`（deploy_gate 认可**获批停旧窗口**：有覆盖两页的非终态票、当前 crontab sha256＝票里的停旧版摘要（远端分支实现还核票里的恢复版摘要）、被注释的恰好是第 1 步那 6 个任务名时，认可这几行已停；其余时间、任务、进程检查照常）。**该分支合入 docs-site main 且 A 已取到之前，不开交接窗口**；第 0 步核 A 里 `tools/site-deploy/deploy_gate.py` 已含该支持（T10 留有用真实 deploy_gate 的用例骨架，合入后启用）。
 - `$LP ticket advance --tid <TID> --to deploying`。从此不能撤票，只能回退票接替。
 
 ### 第 4 步 部署 → `deployed`（**须当次同意**）
@@ -104,7 +105,7 @@ $LP ticket open --kind handover \
 
 ### 第 9 步 首发
 - 建议在窗口内**经同意手工各跑一次**（比等到夜里早发现问题）：`cd $G && python3 publish.py`（只第 4 阶段：用现有数据生成并发布，不抓取、不调 LLM）；`python3 $G/scripts/publish_health.py`。各须退出 0；读回记录 `result=done`、C＝记录摘要、`archive/<今日>.html.gz` 与边车存在、A 没有新提交（`git -C $A log -1` 仍是 T 或之后别人的提交，没有 `sync: hedge-fund-research*`）。
-- 失败按退出码分（`docs/live-publish-runbook.md` §3；Codex r1 D3）：2 → 读 `REFUSE:` 原因（票没到终态、登记、pin/自检），C 没动，修原因后重跑；5 → C 没动，授权内重跑一次；6 → `python3 -I $(cat $G/livepub.pin) status --json` 看现场，再按 runbook §4 选 `--resolve-live --run`／`--mismatch`（当次同意）；7 → C 已是新版，`--resolve-live --run <ID> --action accept`；健康页 1 → 页面已发、输入陈旧，不是发布失败，不处置。窗口内处置不完 → 回退票（下节，`--follows`）。
+- 失败按退出码分（`docs/live-publish-runbook.md` §3；Codex r1 D3）：4（只日报入口）→ 业务预检不过，C 没动、昨天的页留着，按 stderr 的预检问题修数据或代码后重跑；2 → 读 `REFUSE:` 原因（票没到终态、登记、pin/自检），C 没动，修原因后重跑；5 → C 没动，授权内重跑一次；6 → `cd $G && python3 -I -c 'import sys; sys.path.insert(0, "."); import live_gate; sys.exit(live_gate.diagnose())'` 看现场（与发布端同一条可信加载，不直接执行 pin 内容），再按 runbook §4 选 `--resolve-live --run`／`--mismatch`（当次同意）；7 → C 已是新版，`--resolve-live --run <ID> --action accept`；健康页 1 → 页面已发、输入陈旧，不是发布失败，不处置。窗口内处置不完 → 回退票（下节，`--follows`）。
 - 当晚 19:45Z、20:50Z 的定时运行即验收第 1 次。
 
 ### 收尾（窗口后）
@@ -116,7 +117,8 @@ $LP ticket open --kind handover \
 
 **`open`／`drained` 中断（没部署、没登记过操作）**
 0. **撤票前先跑可执行核对**（Codex r1 M6；固定版本的 abort 只核阶段、操作与恢复版 crontab，不核部署）：
-   `python3 $G/scripts/p2a_handover_checks.py abort-precheck --g $G --p0 <P0> --a $A --h <H> --tid <TID>` 必须打印 `OK`：GMIA 本地 HEAD＝P0 且干净、GMIA 远端 main＝P0（防「已推未拉」）、A HEAD＝B＝H、票在 open/drained 且没登记过操作。**任一不成立或读不出 → 不得 abort**：维持停旧，`advance --to deploying`、`--to deployed`（部署真实情况与票一致之后），再按下面「`deploying` 及以后」开回退票。
+   `python3 ~/tmp/gmia-p2a/scripts/p2a_handover_checks.py abort-precheck --g $G --p0 <P0> --a $A --h <H> --tid <TID>` 必须打印 `OK`：GMIA 本地 HEAD＝P0 且干净、GMIA 远端 main＝P0（防「已推未拉」）、A HEAD＝B＝H、票在 open/drained 且没登记过操作。**任一不成立或读不出 → 不得 abort**：维持停旧，`advance --to deploying`、`--to deployed`（部署真实情况与票一致之后），再按下面「`deploying` 及以后」开回退票。
+   该脚本从**审定检出**（Kg，或部署 SHA 的导出）执行——撤票时 `$G` 还在 P0，那里没有这个脚本。它用固定读端读票，`--g` 必须＝票里的 `deploy_repo`、`--a` 必须＝实际的 A，否则不 OK。恢复 crontab 前紧邻再跑一次。`open` 票先 `drain` 再推进；部署结果读不出 → 维持停旧，不撤。
 1. 恢复 crontab（当次同意）：`crontab ~/backups/crontab.pre-p2a-$U`，读回＝`CRON_RESTORE`。
 2. `$LP ticket abort --tid <TID> --evidence "abort-precheck OK <时刻>；crontab 已恢复并读回 <摘要> <时刻>"`。
 3. GitHub main 没动（实现选择第 11 条的好处），GMIA 旧代码照常当晚运行。
@@ -127,19 +129,21 @@ $LP ticket open --kind handover \
 2. 准备回退提交 T_r（Kd；与手册 §5.2「`--T` 怎么做」一致）：**单个提交，唯一父提交＝当前 A HEAD（＝回退票的 `--H`）**；两页登记改回 `legacy/not_handed_over/null`；原票落过登记的页，同一提交把 `pages/<页>` 换成 **C 此刻的字节**（第 1 项读回之后、建票之前读；记下两页 sha256）。C 此刻恰好等于 A 的冻结副本（H 里该页 kept、树项是普通文件且 blob＝`frozen_blob`）时 `pages/<页>` 可以不动（等字节例外）；**C≠冻结副本时只改登记是错的**（T10 `test_b3_registry_only_tr_is_rejected_before_supersede`）。提交说明不写保全路径（写不出：保全目录在第 3 项 `preserve` 才建；a-status 改从回退票的 `preserved` 取，依赖 docs-site 分支 `fix/live-pages-rollback-tr` 已合入、A 已取到）。
 3. 建票、排空、**接替前核 T_r**、接替、保全：
    - `$LP ticket open --kind rollback --pages <同原票> --H <A 当前 HEAD> --T <T_r 或 H> --supersedes <原TID> --old-sha <P0 或 revert 提交，见第 6 项> --deploy-repo /home/ubuntu/hedge-fund-research --cron-stopped-sha256 <CRON_STOPPED> --cron-restore-sha256 <CRON_RESTORE> --quiesce …（与原票第 2 步完全相同的 8 个片段，Codex r1 M5）[--approved-resolve 页:动作:备份身份 …]`（处置内容建票时写死）→ `ticket drain --tid <R>`。
-   - **接替前**（此时回退票还能撤）：`python3 $G/scripts/p2a_handover_checks.py check-tr --a $A --h <A 当前 HEAD> --t <T_r> --pages hedge-fund-research.html,hedge-fund-research-health.html` 必须 `OK`（① T_r 里两页登记 legacy；② T_r 的唯一父＝H，树项变化或合规的等字节例外；③ C 两页字节＝`T_r:pages/<页>`）；另跑 `$LP ticket needs --H <H> --T <T_r>` 恰好打印两页。不成立 → 不接替：按手册 §5.2「撤回退票」（`--supersedes` 情形：撤前临时恢复 crontab，撤后立即重新停旧读回），重做 T_r。
+   - **接替前**（此时回退票还能撤）：`python3 ~/tmp/gmia-p2a/scripts/p2a_handover_checks.py check-tr --kd ~/tmp/ds-pkg1 --h <A 当前 HEAD> --t <T_r> --tid <R> --pages hedge-fund-research.html,hedge-fund-research-health.html`（候选 T_r 在 Kd、还没进 A；脚本用固定读端读回退票并核 H、T、页面集合；T_r 两页树项须 100644/100755，C 原件须是普通文件） 必须 `OK`（① T_r 里两页登记 legacy；② T_r 的唯一父＝H，树项变化或合规的等字节例外；③ C 两页字节＝`T_r:pages/<页>`）；另跑 `$LP ticket needs --H <H> --T <T_r>` 恰好打印两页。不成立 → 不接替：按手册 §5.2「撤回退票」（`--supersedes` 情形：撤前临时恢复 crontab，撤后立即重新停旧读回），重做 T_r。
+   - **无 T_r 分支**（原票没落过登记）：不跑 `check-tr`、不跑 `a-status --target`，直接 `ticket supersede` → `preserve`，第 5 项只推进 `registry_restored`。
+   - **`--follows` 分支**（原票已 `released`）：没有 `supersede`；`check-tr` 在 `preserve` 之前跑。不成立而撤回退票时存在**无票窗口**：撤票、改 T_r、重开要连着做并避开定时任务，重开前重新停旧读回 crontab、重新读 C 两页取样重做 T_r。
    - `ticket supersede --tid <R>` → `ticket preserve --tid <R>`（C 两件＋两页状态目录复制到 `handover/rollback-<UTC>/`）→ **保全后验收**：在 A 里 `a-status-report --cra-expected <E> --target <T_r>`，两页都判「单页切回」（或「单页切回（页面未改，字节等于保全原件）」），不得有「★ 异常」；不成立 → 停，报告用户。
 4. 处置（都在回退票 `preserved`、处置关闭之前）：
    - 原票只做了部分底稿（或一页都没做）而登记已落：缺底稿的页登记是 direct_c 却没有记录，`close-disposal` 会因采样 `bad_record` 拒绝——对**这些页**在回退票下补做 `--baseline-live`（不带 `--consent`）。代码只在「`preserved`、未关闭处置、本页没有任何记录、C 两件＝本票保全清单」时允许（Codex r1 M1）；**已有记录的页不能借补底稿**，C 偏离记录只能按获批清单 `--resolve-live … --ticket <R>`。
    - 有未处置运行或不符：`python3 $G/publish.py --resolve-live … --ticket <R>`（健康页用 `publish_health.py`），只能做获批清单里的；孤立意图件用 `--clear-orphans-live --ticket <R>`（代码条件同 livepub clear-orphans：回退票 `preserved`、未关闭处置、无其他未结案运行或处置、C＝最近合格记录；不查获批清单）。
-   - 然后 `ticket close-disposal --tid <R>` → `advance --to disposed`（之后 `--resolve-live`、`--baseline-live` 一律 2）。
+   - 然后 `ticket close-disposal --tid <R>` → `advance --to disposed`（之后 `--resolve-live`、`--baseline-live` 一律 2）。推进后记下 C 两页四件 sha256 作「处置后摘要」写进交接记录；某页与 T_r 里 `pages/<页>` 不同（获批 `restore` 改过 C）→ 记明，旧代码首发会用旧逻辑重新生成并覆盖这一页，覆盖前须经用户确认（写进同意请求）。
 5. 有 T_r：V0.8 L-1 带票落地（`switch_a.py start … --ticket <R>`；deploy_gate 依赖见第 3′ 步），`advance --to registry_restored`；切回后核 A 里两页正文＝第 2 项记下的 C 字节。没有 T_r：直接 `advance --to registry_restored`（只核登记仍是 legacy）。
 6. `$G` 回到 P0（当次同意）：GitHub 上已是 D 的话，先在 Kg 做 revert 提交（或经同意 `push --force-with-lease=main:D origin P0:main`，二选一由用户当次定），再 `git -C $G pull --ff-only`／`reset` 到对应 SHA；读回 HEAD＝`--old-sha`、干净；`advance --to code_restored`（crontab 仍为停旧版）。若走 revert 提交，`--old-sha` 必须在建票时就写成那个 revert 提交——**这一点要在开回退票前定好**（见风险 3）。
 7. 旧代码验证（Codex r1 B4：**不在生产 HOME 跑 P0 的 `publish.py` CLI**——P0 的 main 在 `--output` 之后仍无条件同步 `~/docs-site` 并推送）：先记 `git -C $A rev-parse HEAD`、`git -C $A status --porcelain`、`git -C $A ls-remote origin refs/heads/main`、`sha256sum /var/www/overview/hedge-fund-research{,-health}.html{,.gz}`；然后 `cp $G/data/articles.jsonl <临时>/articles.jsonl && bash ~/tmp/gmia-p2a/scripts/p2a_p0_verify.sh ~/tmp/gmia-p2a <P0> <临时>/articles.jsonl`（P0 用 git archive 导出到临时目录、隔离 HOME，只调 `load_articles`/`generate_html`/`_precheck`，打印「P0 生成与预检完成」）；再记一遍上面四项，必须完全相同。旧 `publish.py` 不读记录（12-02 读 `publish.py:2385-2445` 已核：旧 `_record` 只追加），所以 GMIA 不需要「重建旧记录基线」。`python3 -m pytest tests/ -q -p no:cacheprovider` 在 Kg 的 P0 上绿。`advance --to verified --evidence …`（写上前后四项相同）。
 8. 放行（Codex r1 M5，三步当作一个操作连续做）：
-   1. 恢复前重核：照第 1 步第 5 项重做进程、cwd、锁扫描；`crontab -l | sha256sum`＝`CRON_STOPPED`（**当前表恰是停旧版**，没被别人改过；不是 → 停，不整表覆盖）。
+   1. 恢复前重核：先核 `ticket status` 里 `stage_at.verified` 距现在还有余量（不足就先 `reverify`）；C 两页四件 sha256 仍＝第 4 项记下的处置后摘要；照第 1 步第 5 项重做进程、cwd、锁扫描（结果写进 evidence）；`crontab -l | sha256sum`＝`CRON_STOPPED`（**当前表恰是停旧版**，没被别人改过；不是 → 停，不整表覆盖）。
    2. 放行前最后一步恢复 crontab（当次同意）：`crontab ~/backups/crontab.pre-p2a-$U`，读回＝`CRON_RESTORE`；**紧接着** `$LP ticket release --tid <R>`（10 分钟从 `verified` 起算）。
-   3. 读回 `$LP ticket status --tid <R>`：`released` → 完成。release 报错或结果不明 → 读票；仍非终态 → **立即重新装停旧版 crontab 并读回**（旧入口不读票，不能让它在非终态票下跑），再 `ticket reverify --tid <R> --evidence "重新停旧并读回；进程/cwd/锁重核 <时刻>"`（回退票的 reverify 要求 crontab＝停旧版），然后从 8.1 重来（T10 `test_m5_release_failure_after_cron_restore_restops_then_reverifies`）。
+   3. 读回 `$LP ticket status --tid <R>`：`released` → 完成。release 报错或结果不明 → 读票；仍非终态 → **立即重新装停旧版 crontab 并读回**（旧入口不读票，不能让它在非终态票下跑），再 `ticket reverify --tid <R> --evidence "重新停旧并读回；进程/cwd/锁重核 <时刻>"`（回退票的 reverify 要求 crontab＝停旧版），然后从 8.1 重来（T10 `test_m5_release_failure_after_cron_restore_restops_then_reverifies`）。恢复 crontab 之后会话中断：新会话第一件事读票；读不出票或仍非终态 → 立即重新停旧并读回，再按本项处理。
    - 旧定时行恢复之后第一个到点的 gmia-daily 会重新往 A 提交并推送（旧行为）。
 
 **首发失败（原票已 `released`）**：窗口内按 §2.5 处置；超出窗口 → `ticket open --kind rollback … --follows <原TID>`，其余同上（不走 `supersede`）。

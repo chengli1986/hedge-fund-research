@@ -415,6 +415,9 @@ def append_record(ctx: Ctx, sd: Path, rec: dict) -> None:
     fd = os.open(sd / "records.jsonl", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         view = memoryview(line)
+        if "record_short" in ctx.faults:          # 测试：只写出半行再报错（模拟短写）
+            os.write(fd, view[: len(line) // 2])
+            raise OSError(ctx.faults["record_short"], "注入故障 record_short")
         while view:
             k = os.write(fd, view)
             view = view[k:]
@@ -807,6 +810,26 @@ def save_baseline_bytes(ctx: Ctx, sd: Path, rid: str, page: str, body: bytes | N
     return str(hd)
 
 
+def _never_initialised(sd: Path, present: list[str]) -> bool:
+    """状态目录是否「从未有过本页的任何历史」：只允许 preserve 建的 handover/rollback-*、以及首次初始化中断留下的
+    空子目录和空 records.jsonl。有底稿目录、备份、归档、运行/处置日志、非空记录 → False（证据可能被删，交给人工）。"""
+    allowed = {"handover", "runs", "backup", "archive", "resolve", "records.jsonl"}
+    if not set(present) <= allowed:
+        return False
+    try:
+        for sub in ("runs", "backup", "archive", "resolve"):
+            if sub in present and os.listdir(sd / sub):
+                return False
+        if "handover" in present and any(not re.fullmatch(r"rollback-[0-9]{8}T[0-9]{6}Z", n)
+                                         for n in os.listdir(sd / "handover")):
+            return False
+        if "records.jsonl" in present and os.lstat(sd / "records.jsonl").st_size:
+            return False
+    except OSError:
+        return False
+    return True
+
+
 def _check_c_equals_preserved(ctx: Ctx, t: dict, page: str, sd: Path, body: bytes | None, gz: bytes | None) -> None:
     """回退票下补底稿的前提：C 两件＝本票 preserved[页] 清单里的 C/<页>、C/<页>.gz（清单文件 sha256＝票里记的，
     目录在本页状态目录 handover/rollback-* 下）。不成立 → 2。"""
@@ -822,9 +845,11 @@ def _check_c_equals_preserved(ctx: Ctx, t: dict, page: str, sd: Path, body: byte
         raise RefuseError(f"保全清单读不出：{e}") from e
     if ctx.fs.sha256_bytes(data) != pr.get("sha256sums"):
         raise RefuseError("保全清单 sha256 与票里记的不符")
-    want = {}
+    want: dict[str, str] = {}
     for ln in data.decode("ascii", "replace").splitlines():
         h, _, n = ln.partition("  ")
+        if n in want:
+            raise RefuseError(f"保全清单里 {n} 出现不止一次")
         want[n] = h
     for name, b in ((page, body), (page + ".gz", gz)):
         got = "absent" if b is None else ctx.fs.sha256_bytes(b)
@@ -857,7 +882,7 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
             present = sorted(os.listdir(sd)) if os.path.lexists(sd) else []
         except Exception as e:  # noqa: BLE001
             raise RefuseError(f"状态目录读不出：{e}") from e
-        fresh = set(present) <= {"handover"}           # 首次建（回退票 preserve 只建过 handover/）
+        fresh = _never_initialised(sd, present)        # 首次（含首次初始化中断）；有任何历史证据就不是（r2 M1）
         try:
             sd = ensure_state_dir(ctx, page) if fresh else sd
         except OSError as e:
@@ -875,8 +900,9 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
         recs = read_records(ctx, sd)
         cur_b, cur_g = c_pair(ctx, page)
         if rb:
-            if recs:
-                raise RefuseError("回退票下本页已有记录：C 偏离记录走获批 --resolve-live，不能补底稿")
+            if recs or not fresh:
+                raise RefuseError("回退票下本页已有记录或历史证据（底稿/备份/归档/日志）：只能补「从未做过底稿」的页；"
+                                  "C 偏离记录走获批 --resolve-live")
             _check_c_equals_preserved(ctx, rb[0], page, sd, cur_b, cur_g)
         if recs:                                       # Codex r1 M1：已有记录时 C 须等于最近合格记录（漂移走 resolve）
             last = recs[-1]
@@ -885,7 +911,7 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
                 (_field(last, "html_sha256"), _field(last, "gz_sha256"))
             if why or not pair_matches(ctx, cur_b, cur_g, *want):
                 raise PendingError("C 与最近记录不符（或最近记录不合格）：漂移走 --resolve-live --mismatch，不能用底稿覆盖")
-        body, gz = c_pair(ctx, page)
+        body, gz = cur_b, cur_g                       # 比较与记录用同一对字节（r2 M1）
         if body is None and gz is None:
             if not allow_absent:
                 raise PendingError("C 上两个文件都不存在：确认是预期空再加 --allow-absent")
@@ -1092,6 +1118,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                     and lg.get("page") == page):
                 raise PendingError(f"未完成的处置日志 {pend0[0].name} 不合格（RID、文件名或页面不符）：保留现场，人工处理")
             rid = got
+            run.after_intent = True     # r2 M4：已有处置意图，C 可能已被改过；之后的未分类异常一律 6
         run.run_id = rid
         write_holder(ctx, rid, f"resolve {page}")
         ident = _backup_identity(ctx, sd, backup_id)
@@ -1107,6 +1134,17 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 raise RefuseError(f"有未完成的处置 {log.get('rid')}：须用同样的动作、目标、备份续跑")
             if log["rid"] != rid:
                 raise PendingError(f"未完成处置的 RID {log['rid']} 与持锁时认定的 {rid} 不符：停")
+            # r2 M3：授权来源须与意图一致（同一张票；或都没有票、都带当次同意）
+            if log.get("ticket") != ticket_id or (not ticket_id and not (log.get("consent") or "").strip()):
+                raise RefuseError(f"有未完成的处置 {rid}：续跑的授权（票 {ticket_id!r}）与意图里的（{log.get('ticket')!r}）不同")
+            if "tail_offset" not in log and log.get("phase") == "intent":
+                raise PendingError(f"处置 {rid} 的意图缺记录尾部证据（旧格式）：不盲截，保留现场")
+            if action == "accept" and log.get("phase") in ("intent", "truncated"):
+                cb, cg = c_pair(ctx, page)
+                now_c = {"html": None if cb is None else ctx.fs.sha256_bytes(cb),
+                         "gz": None if cg is None else ctx.fs.sha256_bytes(cg)}
+                if now_c != (log.get("evidence") or {}).get("c_now"):
+                    raise PendingError(f"处置 {rid}：C 在意图之后又变了（accept 只接受意图时的 C）：停，保留现场")
             if run_arg:
                 try:
                     _bound_run_log(ctx, sd, page, run_arg)
@@ -1146,7 +1184,18 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 ctx.point("resolve_intent")
                 ctx.fs.atomic_write_json(sd / "resolve" / f"{rid}.json", log)
             except OSError as e:
-                raise NotWrittenError(f"处置意图没写成：{e}") from e
+                # r2 M4：换入之后（fsync 目录、读回）才失败时意图可能已生效：能确认不存在才是 5，否则 6
+                try:
+                    os.lstat(sd / "resolve" / f"{rid}.json")
+                    gone = False
+                except FileNotFoundError:
+                    gone = True
+                except OSError:
+                    gone = False
+                if gone:
+                    raise NotWrittenError(f"处置意图没写成（已确认不存在）：{e}") from e
+                run.after_intent = True
+                raise PendingError(f"处置意图写入结果不明（{e}）：保留现场，用同样参数续跑") from e
         run.run_id = rid
         run.after_intent = True        # Codex r1 M4：处置意图已持久，之后 C 可能被改，未分类异常一律 6
         ctx.point("resolve_after_intent")
@@ -1226,6 +1275,18 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 finally:
                     os.close(fdr)
             else:
+                # r2 M2：上次追加若只写出半行，且这半行恰是本 RID 预期行的前缀 → 只截这半行（证明属于自己）；
+                # 其他尾部 → 不碰，保留现场
+                tail4, cut4, _w4 = _records_tail(ctx, sd)
+                if tail4:
+                    if b"\n" in tail4 or not ctx.fs.dumps_line(want_rec).startswith(tail4):
+                        raise PendingError(f"处置 {rid}：记录尾部有不属于本次的字节：停，保留现场")
+                    os.truncate(sd / "records.jsonl", cut4)
+                    fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
+                    try:
+                        os.fsync(fdr)
+                    finally:
+                        os.close(fdr)
                 try:
                     append_record(ctx, sd, want_rec)
                 except Exception as e:  # noqa: BLE001
@@ -1435,7 +1496,7 @@ def admin_args_problem(a, *, other_output: bool) -> str | None:
     合法 → None。两入口共用。"""
     stray = [n for n, v in (("--allow-absent", a.allow_absent), ("--consent", a.consent), ("--run", a.live_run),
                             ("--mismatch", a.mismatch), ("--action", a.live_action), ("--backup", a.live_backup),
-                            ("--ticket", a.live_ticket)) if v]
+                            ("--ticket", a.live_ticket)) if v not in (None, False)]   # 空字符串也算出现（r2 M7）
     if not admin_requested(a):
         return f"{stray} 只能与 --baseline-live/--resolve-live/--clear-orphans-live 一起用" if stray else None
     if other_output:

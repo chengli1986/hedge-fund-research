@@ -81,7 +81,7 @@ def test_deploy_root_equals_livestate_roots(tmp_path):
 
 def test_preview_when_all_four_paths_outside(tmp_path):
     w = World(tmp_path, registry="legacy")
-    out = tmp_path / "preview" / MAIN
+    out = w.tr / "preview" / MAIN
     out.parent.mkdir()
     assert live_gate.is_live_target(_test_mode(w.tr), MAIN, out) is False
 

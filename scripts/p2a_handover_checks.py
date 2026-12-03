@@ -4,7 +4,7 @@
   abort-precheck  撤 handover 票（open/drained）之前：GMIA 部署没有生效——本地检出 HEAD＝P0 且干净、GMIA 远端
                   main＝P0；A 的 HEAD 与 B（A 的 origin main）都＝票的 H；票没登记过任何快进操作。任一不成立或读不出
                   → 退出 1（不明即维持停旧，按回退票走），全部成立 → 0。固定版本的 abort 只核阶段、操作与 crontab，不核这些。
-  check-tr        接替（supersede）之前核回退提交 T_r（docs-site 手册 handover-ticket-runbook.md §5.2「接替前先核 T_r」）：
+  check-tr        接替（supersede）之前核回退提交 T_r（从 Kd 读；绑定回退票；树项须普通文件、C 原件须普通文件）（docs-site 手册 handover-ticket-runbook.md §5.2「接替前先核 T_r」）：
                   ① T_r 里各页登记是 legacy/not_handed_over/null；② T_r 的唯一父提交＝H；kept 页树项变了，或者没变时
                      H 树项是普通文件、blob＝H 登记的 frozen_blob 且 C 的字节恰好等于它（等字节例外）；
                   ③ C 上 <页> 的 sha256＝T_r:pages/<页> 的 sha256（C 上缺 → 停）。不成立 → 1。
@@ -49,9 +49,24 @@ def remote_main(repo) -> str | None:
     return parts[0] if rc == 0 and parts and SHA_RE.fullmatch(parts[0]) else None
 
 
-def _roots():
-    mode = live_gate.mode_from_env()
-    return live_gate.load(mode).roots
+def _loaded():
+    return live_gate.load(live_gate.mode_from_env())
+
+
+def _ticket(L, tid: str) -> dict:
+    """用固定读端读票（字段校验、拒重复键、拒坏票目录）；找不到 → LiveError。"""
+    try:
+        tks = L.ls.read_tickets(L.roots)
+    except Exception as e:  # noqa: BLE001
+        raise live_gate.RefuseError(f"票目录读不出：{e}") from e
+    hit = [t for t in tks if t["tid"] == tid]
+    if len(hit) != 1:
+        raise live_gate.RefuseError(f"找不到票 {tid}")
+    return hit[0]
+
+
+def _same(a: str, b: str | None) -> bool:
+    return bool(b) and os.path.realpath(a) == os.path.realpath(b)
 
 
 def abort_precheck(g: str, p0: str, a: str, h: str, tid: str) -> list[str]:
@@ -71,8 +86,14 @@ def abort_precheck(g: str, p0: str, a: str, h: str, tid: str) -> list[str]:
     if ra != h:
         bad.append(f"B（A 的 origin main）{ra} ≠ 票的 H {h}")
     try:
-        roots = _roots()
-        t = json.loads((Path(roots.live_state) / "handover-tickets" / f"{tid}.json").read_text())
+        L = _loaded()
+        t = _ticket(L, tid)
+        if t.get("kind") != "handover":
+            bad.append(f"票 {tid} 不是交接票")
+        if not _same(g, t.get("deploy_repo")):
+            bad.append(f"--g {g} 不是票里的 deploy_repo {t.get('deploy_repo')}")
+        if not _same(a, str(L.roots.registry_repo)):
+            bad.append(f"--a {a} 不是实际的 A {L.roots.registry_repo}")
         if t.get("stage") not in ("open", "drained"):
             bad.append(f"票在 {t.get('stage')}：只有 open/drained 能撤")
         if t.get("ops"):
@@ -95,34 +116,54 @@ def _tree_entry(a: str, commit: str, rel: str) -> tuple[str, str] | None:
     return (parts[0], parts[2]) if rc == 0 and len(parts) >= 4 else None
 
 
-def check_tr(a: str, h: str, t: str, pages: list[str], c_dir: Path) -> list[str]:
+def check_tr(kd: str, h: str, t: str, tid: str, pages: list[str]) -> list[str]:
+    """候选 T_r 从 Kd 读（它还没进 A）；绑定回退票的 H、T、页面集合（固定读端读票）；页面树项须普通文件（100644/100755），
+    C 原件须是普通文件。"""
     bad = []
-    rc, out = git(a, "rev-list", "--parents", "-n", "1", t)
+    L = _loaded()
+    try:
+        tk = _ticket(L, tid)
+        if tk.get("kind") != "rollback" or tk.get("h") != h or tk.get("t") != t or sorted(tk["pages"]) != sorted(pages):
+            bad.append(f"票 {tid} 不是 H={h[:12]}、T={t[:12]}、页面 {sorted(pages)} 的回退票"
+                       f"（票：{tk.get('kind')} H={str(tk.get('h'))[:12]} T={str(tk.get('t'))[:12]} {tk.get('pages')}）")
+    except live_gate.LiveError as e:
+        bad.append(str(e))
+    rc, out = git(kd, "rev-list", "--parents", "-n", "1", t)
     if rc != 0 or out.decode().split() != [t, h]:
         bad.append(f"T_r 的父提交不是恰好 H（rev-list --parents：{out.decode().strip()}）")
-    reg_t, reg_h = _blob(a, f"{t}:{REG}"), _blob(a, f"{h}:{REG}")
+    reg_t, reg_h = _blob(kd, f"{t}:{REG}"), _blob(kd, f"{h}:{REG}")
     try:
         pt = json.loads(reg_t)["pages"]
         ph = json.loads(reg_h)["pages"]
     except Exception as e:  # noqa: BLE001
         return bad + [f"登记读不出：{e}"]
+    c_dir = Path(L.roots.deploy)
     for page in pages:
         e = pt.get(page, {})
         if (e.get("write_mode"), e.get("state"), e.get("frozen_blob")) != ("legacy", "not_handed_over", None):
             bad.append(f"{page}：T_r 里登记不是 legacy/not_handed_over/null（{e}）")
+        te_h, te_t = _tree_entry(kd, h, f"pages/{page}"), _tree_entry(kd, t, f"pages/{page}")
+        if te_t is None or te_t[0] not in ("100644", "100755"):
+            bad.append(f"{page}：T_r 里 pages/{page} 不是普通文件树项（须 100644/100755，现在 {te_t}）")
+        eh = ph.get(page, {})
+        if eh.get("state") == "handed_over_kept" and (te_h is None or te_h[0] not in ("100644", "100755")):
+            bad.append(f"{page}：H 里 pages/{page} 不是普通文件树项（{te_h}）")
+        cp = c_dir / page
         try:
-            cb = (c_dir / page).read_bytes()
+            st = os.lstat(cp)
         except FileNotFoundError:
             bad.append(f"{page}：C 上没有这一页（原票落过登记）→ 停，报告用户")
             continue
-        tb = _blob(a, f"{t}:pages/{page}")
+        import stat as _st
+        if not _st.S_ISREG(st.st_mode):
+            bad.append(f"{page}：C 上的原件不是普通文件（链接等）")
+            continue
+        cb = cp.read_bytes()
+        tb = _blob(kd, f"{t}:pages/{page}")
         if tb is None or hashlib.sha256(tb).hexdigest() != hashlib.sha256(cb).hexdigest():
             bad.append(f"{page}：T_r:pages/{page} 与 C 此刻的字节不同（只改登记、A 正文≠C 原件？）")
-        eh = ph.get(page, {})
-        te_h, te_t = _tree_entry(a, h, f"pages/{page}"), _tree_entry(a, t, f"pages/{page}")
         if eh.get("state") == "handed_over_kept" and te_h == te_t:
-            # 等字节例外：H 树项是普通文件、blob＝登记的 frozen_blob、C 字节恰好等于它
-            if not (te_h and te_h[0] in ("100644", "100755") and te_h[1] == eh.get("frozen_blob")):
+            if not (te_h and te_h[1] == eh.get("frozen_blob")):
                 bad.append(f"{page}：页面树项没变，但 H 里的树项不是登记的冻结 blob（不适用等字节例外）")
         if eh.get("state") == "removed" and (te_h is not None or te_t is None):
             bad.append(f"{page}：removed 页须「H 树里没有 → T_r 树里有」")
@@ -139,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--h", required=True)
     x.add_argument("--tid", required=True)
     y = sub.add_parser("check-tr")
-    y.add_argument("--a", required=True)
+    y.add_argument("--kd", required=True, help="候选 T_r 所在的文档站取证克隆（T_r 还没进 A）")
+    y.add_argument("--tid", required=True, help="回退票 TID（核 H、T、页面集合）")
     y.add_argument("--h", required=True)
     y.add_argument("--t", required=True)
     y.add_argument("--pages", required=True)
@@ -148,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "abort-precheck":
             bad = abort_precheck(args.g, args.p0, args.a, args.h, args.tid)
         else:
-            bad = check_tr(args.a, args.h, args.t, args.pages.split(","), live_gate.deploy_root(live_gate.mode_from_env()))
+            bad = check_tr(args.kd, args.h, args.t, args.tid, args.pages.split(","))
     except live_gate.LiveError as e:
         bad = [f"读不出：{e}"]
     for b in bad:

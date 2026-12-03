@@ -267,3 +267,36 @@ def _no_network(request, monkeypatch):
         "a unit test tried to launch a real browser (the error may have been "
         "swallowed by the code under test) — stub the Playwright call, or mark "
         "the test `live`/`nightly`")
+
+
+@pytest.fixture
+def preview_dir():
+    """预览只能写到预览根下（live-pages P2a，Codex r2 B1）：本会话测试根的 preview/ 下给每个用例一个新目录。"""
+    import uuid
+    d = Path(os.environ["PUBLISH_SH_TEST_ROOT"]) / "preview" / f"t-{uuid.uuid4().hex[:12]}"
+    d.mkdir(parents=True)
+    return d
+
+
+# live-pages P2a（Codex r2 M8）：在生产检出（~/hedge-fund-research，或 GMIA_LIVE_GUARD_PROD_CHECKOUT 指定的合成
+# 生产检出）里跑 pytest 时——每晚 nightly、每月 profile-refresh 就这样跑——所有会写测试根状态/C/锁、或起有写能力
+# 子进程的实时页用例一律 skip（在 Kg 与 CI 覆盖）。审计钩子只是尽力而为的第二道防线。
+_LIVE_TEST_PREFIXES = ("test_live_", "test_publish_live", "test_p2a_handover_drill")
+
+
+def _running_in_production_checkout() -> bool:
+    here = os.path.realpath(REPO_ROOT)
+    prods = {os.path.realpath("/home/ubuntu/hedge-fund-research")}
+    extra = os.environ.get("GMIA_LIVE_GUARD_PROD_CHECKOUT", "")
+    if extra and os.path.isabs(extra):
+        prods.add(os.path.realpath(extra))
+    return here in prods
+
+
+def pytest_collection_modifyitems(config, items):
+    if not _running_in_production_checkout():
+        return
+    skip = pytest.mark.skip(reason="生产检出里不跑实时页写入类用例（会写测试根状态/C/锁或起子进程）；在 Kg 与 CI 覆盖")
+    for item in items:
+        if os.path.basename(str(item.fspath)).startswith(_LIVE_TEST_PREFIXES):
+            item.add_marker(skip)

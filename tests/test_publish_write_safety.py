@@ -25,27 +25,27 @@ def _state(d: Path):
     return html, gz, sorted(p.name for p in d.iterdir())
 
 
-def test_second_rename_failing_leaves_both_files_on_the_old_version(tmp_path, monkeypatch):
-    publish.publish_html(tmp_path / "p.html", "v1")
+def test_second_rename_failing_leaves_both_files_on_the_old_version(preview_dir, monkeypatch):
+    publish.publish_html(preview_dir / "p.html", "v1")
     real, calls = os.replace, []
 
-    def flaky(src, dst):
+    def flaky(src, dst, **k):
         calls.append(dst)
         if len(calls) == 2:
             raise OSError("disk")
-        return real(src, dst)
+        return real(src, dst, **k)
 
     monkeypatch.setattr(publish.os, "replace", flaky)
     with pytest.raises(OSError):
-        publish.publish_html(tmp_path / "p.html", "v2")
+        publish.publish_html(preview_dir / "p.html", "v2")
     monkeypatch.setattr(publish.os, "replace", real)
-    html, gz, names = _state(tmp_path)
+    html, gz, names = _state(preview_dir)
     assert (html, gz) == ("v1", "v1")
     assert names == ["p.html", "p.html.gz"], names
 
 
-def test_a_half_written_gz_leaves_no_temp_file(tmp_path, monkeypatch):
-    publish.publish_html(tmp_path / "p.html", "v1")
+def test_a_half_written_gz_leaves_no_temp_file(preview_dir, monkeypatch):
+    publish.publish_html(preview_dir / "p.html", "v1")
     real = gzip.open
 
     def half(path, *a, **k):
@@ -65,21 +65,21 @@ def test_a_half_written_gz_leaves_no_temp_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(publish.gzip, "open", half)
     with pytest.raises(OSError):
-        publish.publish_html(tmp_path / "p.html", "v2")
+        publish.publish_html(preview_dir / "p.html", "v2")
     monkeypatch.setattr(publish.gzip, "open", real)
-    html, gz, names = _state(tmp_path)
+    html, gz, names = _state(preview_dir)
     assert (html, gz) == ("v1", "v1")
     assert names == ["p.html", "p.html.gz"], names
 
 
-def test_a_normal_publish_moves_both(tmp_path):
-    publish.publish_html(tmp_path / "p.html", "v1")
-    publish.publish_html(tmp_path / "p.html", "v2")
-    html, gz, names = _state(tmp_path)
+def test_a_normal_publish_moves_both(preview_dir):
+    publish.publish_html(preview_dir / "p.html", "v1")
+    publish.publish_html(preview_dir / "p.html", "v2")
+    html, gz, names = _state(preview_dir)
     assert (html, gz, names) == ("v2", "v2", ["p.html", "p.html.gz"])
 
 
-def test_main_preview_never_touches_a_docs_site_under_home(tmp_path, monkeypatch):
+def test_main_preview_never_touches_a_docs_site_under_home(tmp_path, preview_dir, monkeypatch):
     """旧 test_main_exits_3_not_1_when_the_docs_copy_raises：拷贝没了，退出码 3 也没了。"""
     monkeypatch.setattr(publish, "load_articles", lambda: [])
     monkeypatch.setattr(publish, "generate_html", lambda articles: "<html></html>")
@@ -87,7 +87,7 @@ def test_main_preview_never_touches_a_docs_site_under_home(tmp_path, monkeypatch
     home = tmp_path / "home"
     (home / "docs-site" / "pages").mkdir(parents=True)
     monkeypatch.setattr(publish.Path, "home", classmethod(lambda cls: home))
-    assert publish.main(["--output", str(tmp_path / "page.html")]) == 0
-    assert (tmp_path / "page.html").read_text() == "<html></html>"
+    assert publish.main(["--output", str(preview_dir / "page.html")]) == 0
+    assert (preview_dir / "page.html").read_text() == "<html></html>"
     assert not list((home / "docs-site" / "pages").iterdir())
     assert not hasattr(publish, "sync_docs_site") and not hasattr(publish, "DOCS_SYNC_FAILED")

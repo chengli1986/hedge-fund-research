@@ -133,21 +133,13 @@ case $publish_rc in
   *)
     failed_stages+=("Stage4:pending"); run_stage5=0
     # Diagnostic only: its failure is reported and never changes the verdict.
-    diag_pin=$(cat livepub.pin 2>/dev/null)
-    diag_pin_rc=$?
-    if [[ $diag_pin_rc -ne 0 || -z "$diag_pin" ]]; then
-      echo "诊断不可用（rc=${diag_pin_rc:-1}，livepub.pin 缺失或读不出）"
-    elif ! [[ "$diag_pin" =~ ^/[^[:space:]]+/releases/[0-9a-f]{40}/tools/livepub/livepub\.py$ ]] \
-         || [[ "$diag_pin" == *"/../"* || "$diag_pin" == *"/./"* ]]; then
-      # Same layout check as live_gate.parse_pin (Codex P2a r1 D5); the release's own `status` then
-      # runs its self-check (files == receipt, read-only) before printing anything.
-      echo "诊断不可用（livepub.pin 不是 releases/<40 位 SHA>/tools/livepub/livepub.py 的写法）"
-    else
-      python3 -I "$diag_pin" status --json
-      diag_rc=$?
-      if [[ $diag_rc -ne 0 ]]; then
-        echo "诊断不可用（rc=$diag_rc）"
-      fi
+    # Same trusted loader as the publisher (Codex P2a r2 D5): live_gate.diagnose() checks the pin
+    # layout and install root, runs the pinned release's self-check, then its read-only
+    # `status --json`. The pin's content is never executed directly.
+    python3 -I -c 'import sys; sys.path.insert(0, "."); import live_gate; sys.exit(live_gate.diagnose())'
+    diag_rc=$?
+    if [[ $diag_rc -ne 0 ]]; then
+      echo "诊断不可用（rc=$diag_rc）"
     fi
     ;;
 esac

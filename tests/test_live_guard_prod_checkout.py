@@ -50,6 +50,10 @@ def checkout(tmp_path):
     (repo / "live_publish.py").write_text("# marks a real checkout: the guard is mandatory\n")
     (repo / "publish.py").write_text("ORIGINAL\n")
     (repo / "tests" / "test_inner.py").write_text(INNER)
+    (repo / "tests" / "test_live_dummy.py").write_text(
+        "from pathlib import Path\n"
+        "def test_would_write():\n"
+        "    (Path(__file__).resolve().parents[1] / 'publish.py').write_text('live test wrote')\n")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     return repo
 
@@ -68,6 +72,7 @@ def test_tracked_files_and_git_dir_are_protected_in_production_checkout(checkout
     assert "FAILED tests/test_inner.py::test_write_git_dir" in out, out[-3000:]
     assert "FAILED tests/test_inner.py::test_dir_fd_rename_into_checkout" in out, out[-3000:]
     assert "PASSED tests/test_inner.py::test_write_pycache_is_allowed" in out, out[-3000:]
+    assert "SKIPPED" in out and "test_live_dummy.py" in out and "生产检出里不跑实时页写入类用例" in out, out[-3000:]
     assert (checkout / "publish.py").read_text() == "ORIGINAL\n"
     assert not (checkout / "planted.py").exists()
 

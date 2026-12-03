@@ -65,7 +65,11 @@ _PATH_EVENTS = {
 }
 
 
-def _hit(p, dir_fd=None) -> str | None:
+_NO_FOLLOW_EVENTS = {"os.remove", "os.rmdir", "os.rename", "os.replace", "os.link", "os.symlink", "os.mkdir",
+                     "shutil.rmtree", "shutil.move"}
+
+
+def _hit(p, dir_fd=None, follow: bool = True) -> str | None:
     if isinstance(p, int) or p is None:
         return None
     try:
@@ -80,7 +84,10 @@ def _hit(p, dir_fd=None) -> str | None:
     a = os.path.abspath(s)
     cands = {a}
     try:
-        cands.add(os.path.realpath(a))
+        if follow:
+            cands.add(os.path.realpath(s))      # 对原始输入取 realpath（先 abspath 会折叠 .. 重现链接＋.. 的误判）
+        else:                                   # 删、改名、建链接作用于目录项本身：只解析父目录，不跟随最后一级
+            cands.add(os.path.join(os.path.realpath(os.path.dirname(s) or "."), os.path.basename(s)))
     except Exception:  # noqa: BLE001
         pass
     for c in cands:
@@ -92,7 +99,8 @@ def _hit(p, dir_fd=None) -> str | None:
                 rel = c[len(r.rstrip("/")) + 1:].split("/")
                 # 放开：pytest/import 缓存；以及检出里被 .gitignore、由 conftest 指纹守卫（_no_production_writes）
                 # 管的运行数据目录（logs/ data/ content/ pending_profiles/：写了会在会话末尾被判失败）
-                if not (_CACHE_PARTS & set(rel) or (rel and rel[0] in _DATA_DIRS)):
+                cache = rel[0] == ".pytest_cache" or "__pycache__" in rel[-2:]
+                if not (cache or (rel and rel[0] in _DATA_DIRS)):
                     return c
     return None
 
@@ -118,7 +126,8 @@ def _hook(event: str, args: tuple) -> None:
         return
     for i, j in idx:
         if i < len(args):
-            h = _hit(args[i], args[j] if j is not None and j < len(args) else None)
+            h = _hit(args[i], args[j] if j is not None and j < len(args) else None,
+                     follow=event not in _NO_FOLLOW_EVENTS)
             if h:
                 raise ProductionWriteBlocked(f"测试试图写生产路径（{event}）：{h}")
 

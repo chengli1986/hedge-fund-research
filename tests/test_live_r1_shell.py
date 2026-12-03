@@ -67,10 +67,12 @@ def test_d5_diagnostic_does_not_run_a_pin_outside_the_release_layout(tmp_path):
     assert "诊断不可用" in out and "Stage4:pending" in out
 
 
-def test_d5_diagnostic_runs_a_release_layout_pin(tmp_path):
+def test_d5_diagnostic_never_executes_pin_content_even_in_release_layout(tmp_path):
+    """r2 D5：版式相符但不在安装根的替身也不执行——诊断只走 live_gate.diagnose() 的可信加载。"""
     rel = tmp_path / "lib" / "releases" / ("a" * 40) / "tools" / "livepub"
     rel.mkdir(parents=True)
     marker = tmp_path / "diag-ran"
     (rel / "livepub.py").write_text(f"import sys; open({str(marker)!r}, 'w').write(' '.join(sys.argv[1:]))\n")
     out, _ = _daily(tmp_path, str(rel / "livepub.py") + "\n")
-    assert marker.read_text() == "status --json", out
+    assert not marker.exists(), out
+    assert "诊断不可用" in out

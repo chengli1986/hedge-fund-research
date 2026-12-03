@@ -2151,69 +2151,100 @@ bindRowToggles();
 PUBLISHED_MODE = 0o664
 
 
-def publish_html(output_file: Path, html_content: str) -> Path:
-    """Write HTML and gzipped HTML to the configured output path.
-
-    Both are staged next to their target and renamed into place only after
-    both were written: an in-place write left nginx serving a truncated 4MB
-    page if anything failed mid-write, and briefly served an .html and a .gz
-    that disagreed.
-
-    Stage-4 audit (2026-10-09) closed the two gaps left: the second rename
-    failing left html v2 beside gz v1 -- readers are served the .gz, so they
-    got the old page while every check read the new .html -- and a temp file
-    whose write failed half way was never registered, so it stayed behind.
-    Temp names are now registered before writing, and the old pair is kept
-    until both renames succeed; if the second fails, the first is put back.
-    """
-    # live-pages P2a（Codex r1 B1）：这是预览/裸写入口，绝不能落进 C、A、状态目录。检查用的解析路径与下面
-    # 实际写入用的 os.path.realpath(target) 是同一算法、同一原始输入；目录是否存在、链接在哪都不影响一致性。
-    import live_gate
-    gzip_path = output_file.with_suffix(output_file.suffix + ".gz")
-    live_gate.check_not_protected([os.path.abspath(output_file), os.path.realpath(output_file),
-                                   os.path.abspath(gzip_path), os.path.realpath(gzip_path)])
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    live_gate.check_not_protected([os.path.realpath(output_file), os.path.realpath(gzip_path)])
-
-    def write_gz(path: Path) -> None:
-        with gzip.open(path, "wt", encoding="utf-8") as f:
-            f.write(html_content)
-
-    staged: list[tuple[Path, Path]] = []
-    kept: list[tuple[Path, Path]] = []      # (copy of the old file, target)
-    try:
-        for target, write in ((output_file, lambda p: p.write_text(html_content, encoding="utf-8")),
-                              (gzip_path, write_gz)):
-            real = Path(os.path.realpath(target))
-            tmp = real.with_name(f".{real.name}.tmp{os.getpid()}")
-            staged.append((tmp, real))
-            write(tmp)
-            os.chmod(tmp, PUBLISHED_MODE)    # a 0600 temp file would be unreadable to nginx
-        for tmp, real in staged:      # 换入前再核一次：解析结果没变、仍不在受保护目录（防中途换链接）
-            if Path(os.path.realpath(real.parent / real.name)) != real:
-                raise OSError(f"{real} 的解析结果在写入期间变了，放弃")
-        live_gate.check_not_protected([str(r) for _, r in staged])
-        for _, real in staged:
-            if real.exists():
-                old = real.with_name(f".{real.name}.old{os.getpid()}")
-                os.link(real, old)
-                kept.append((old, real))
-        done: list[Path] = []
+def _open_dir_nofollow(parent_fd: int | None, name: str, create: bool) -> int:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    if create:
         try:
-            for tmp, real in staged:
-                os.replace(tmp, real)
-                done.append(real)
-        except OSError:
-            for old, real in kept:
-                if real in done:
-                    os.replace(old, real)
-            raise
+            os.mkdir(name, 0o775, dir_fd=parent_fd)
+        except FileExistsError:
+            pass
+    return os.open(name, flags, dir_fd=parent_fd)
+
+
+def publish_html(output_file: Path, html_content: str) -> Path:
+    """Preview writer: the page and its .gz, only under the preview root (live-pages P2a, Codex r2 B1).
+
+    The live pages are written by live_publish; this function writes previews only, and only below
+    live_gate.preview_root() (~/tmp/gmia-preview; <test root>/preview in test mode). Every path level
+    from / down is opened O_NOFOLLOW|O_DIRECTORY and the final directory is held as a file descriptor:
+    temp files, the kept old copy, the renames and the clean-up all go through that dir_fd, so a
+    directory swapped mid-way cannot redirect the write. Anything else is refused (RefuseError, 2).
+
+    Stage-4 audit behaviour kept: both files are staged beside the target and renamed into place only
+    after both were written; if the second rename fails the first is put back; temp names are
+    registered before writing so a half-written temp file is always removed.
+    """
+    import live_gate
+    root, rel = live_gate.preview_parts(output_file)
+    name = rel[-1]
+    gz_name = name + ".gz"
+    fds: list[int] = []
+    try:
+        cur = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        fds.append(cur)
+        for i, part in enumerate(root.parts[1:]):      # / → 预览根：每一级都不是链接；只有预览根本身可新建
+            cur = _open_dir_nofollow(cur, part, create=(i == len(root.parts) - 2))
+            fds.append(cur)
+        for part in rel[:-1]:
+            cur = _open_dir_nofollow(cur, part, create=True)
+            fds.append(cur)
+        dfd = cur
+        for n in (name, gz_name):
+            try:
+                st = os.stat(n, dir_fd=dfd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            import stat as _st
+            if not _st.S_ISREG(st.st_mode):
+                raise live_gate.RefuseError(f"预览目标 {n} 不是普通文件（链接一律拒绝）")
+        staged: list[tuple[str, str]] = []
+        kept: list[tuple[str, str]] = []
+        try:
+            for target, kind in ((name, "html"), (gz_name, "gz")):
+                tmp = f".{target}.tmp{os.getpid()}"
+                staged.append((tmp, target))
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                             0o600, dir_fd=dfd)
+                os.fchmod(fd, PUBLISHED_MODE)    # a 0600 temp file would be unreadable to nginx
+                with os.fdopen(fd, "wb") as raw:
+                    if kind == "html":
+                        raw.write(html_content.encode("utf-8"))
+                    else:
+                        with gzip.open(raw, "wt", encoding="utf-8") as f:
+                            f.write(html_content)
+            for _, target in staged:
+                try:
+                    os.stat(target, dir_fd=dfd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                old = f".{target}.old{os.getpid()}"
+                os.link(target, old, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+                kept.append((old, target))
+            done: list[str] = []
+            try:
+                for tmp, target in staged:
+                    os.replace(tmp, target, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    done.append(target)
+            except OSError:
+                for old, target in kept:
+                    if target in done:
+                        os.replace(old, target, src_dir_fd=dfd, dst_dir_fd=dfd)
+                raise
+        finally:
+            for tmp, _ in staged:
+                try:
+                    os.unlink(tmp, dir_fd=dfd)
+                except FileNotFoundError:
+                    pass
+            for old, _ in kept:
+                try:
+                    os.unlink(old, dir_fd=dfd)
+                except FileNotFoundError:
+                    pass
     finally:
-        for tmp, _ in staged:
-            tmp.unlink(missing_ok=True)
-        for old, _ in kept:
-            old.unlink(missing_ok=True)
-    return gzip_path
+        for fd in fds:
+            os.close(fd)
+    return Path(os.path.abspath(output_file)).with_name(gz_name)
 
 
 def publish_live(output_file: Path, html_content: str, *, page: str = "hedge-fund-research.html",
@@ -2268,7 +2299,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--output", default=None,
         help="Output HTML path (default: /var/www/overview/hedge-fund-research.html; a path outside it "
-             "is a preview: written as is, no lock, no record)",
+             "is a preview and must be under ~/tmp/gmia-preview/: no lock, no record)",
     )
     live_publish.add_admin_args(parser)
     args = parser.parse_args(argv)

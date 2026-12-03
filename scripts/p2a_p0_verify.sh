@@ -29,8 +29,10 @@ problems = publish._precheck(page, arts)
 print(f"P0 页面 {len(page)} 字符；预检问题 {len(problems)} 条")
 for p in problems[:20]:
     print("  -", p)
+sys.exit(4 if problems else 0)
 '
 rc=$?
+if [[ $rc -eq 4 ]]; then echo "P0 业务预检不过：不能作为旧代码验证通过的证据"; exit 4; fi
 if [[ $rc -ne 0 ]]; then echo "P0 生成或预检出错（rc=$rc）"; exit 1; fi
 echo "P0 生成与预检完成（只调函数，没跑 CLI，没碰 docs-site）"
 exit 0

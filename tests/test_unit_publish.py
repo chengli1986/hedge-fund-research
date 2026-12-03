@@ -186,8 +186,8 @@ class TestEmptyArticles:
 
 
 class TestPublishHtml:
-    def test_writes_html_and_gzip(self, tmp_path) -> None:
-        output = tmp_path / "dashboard.html"
+    def test_writes_html_and_gzip(self, preview_dir) -> None:
+        output = preview_dir / "dashboard.html"
         gzip_path = publish_html(output, "<html>ok</html>")
 
         assert output.read_text(encoding="utf-8") == "<html>ok</html>"
@@ -914,11 +914,11 @@ class TestAtomicPublish:
     written over ~seconds), and for a moment the .html and the .gz disagreed.
     Both are now written beside the target and renamed into place.
     """
-    def test_a_failed_write_leaves_the_previous_page_intact(self, tmp_path, monkeypatch):
+    def test_a_failed_write_leaves_the_previous_page_intact(self, preview_dir, monkeypatch):
         import gzip as gz
-        out = tmp_path / "page.html"
+        out = preview_dir / "page.html"
         out.write_text("OLD PAGE")
-        (tmp_path / "page.html.gz").write_bytes(gz.compress(b"OLD PAGE"))
+        (preview_dir / "page.html.gz").write_bytes(gz.compress(b"OLD PAGE"))
 
         def boom(*a, **k):
             raise OSError("No space left on device")
@@ -927,51 +927,52 @@ class TestAtomicPublish:
         with pytest.raises(OSError):
             publish_html(out, "NEW PAGE")
         assert out.read_text() == "OLD PAGE", "the old page was overwritten before the .gz succeeded"
-        assert gz.decompress((tmp_path / "page.html.gz").read_bytes()) == b"OLD PAGE"
-        assert not list(tmp_path.glob("*.tmp*")), "a temporary file was left behind"
+        assert gz.decompress((preview_dir / "page.html.gz").read_bytes()) == b"OLD PAGE"
+        assert not list(preview_dir.glob("*.tmp*")), "a temporary file was left behind"
 
-    def test_a_successful_write_replaces_both_files(self, tmp_path):
+    def test_a_successful_write_replaces_both_files(self, preview_dir):
         import gzip as gz
-        out = tmp_path / "page.html"
+        out = preview_dir / "page.html"
         out.write_text("OLD PAGE")
         publish_html(out, "NEW PAGE")
         assert out.read_text() == "NEW PAGE"
-        assert gz.decompress((tmp_path / "page.html.gz").read_bytes()) == b"NEW PAGE"
-        assert not list(tmp_path.glob("*.tmp*"))
+        assert gz.decompress((preview_dir / "page.html.gz").read_bytes()) == b"NEW PAGE"
+        assert not list(preview_dir.glob("*.tmp*"))
 
-    def test_the_published_files_are_readable_whatever_the_umask(self, tmp_path):
+    def test_the_published_files_are_readable_whatever_the_umask(self, preview_dir):
         """The cron's umask is not the page's business: nginx must be able to
         read it, and a staged file inherits the umask, not the old file's mode."""
-        out = tmp_path / "page.html"
+        out = preview_dir / "page.html"
         old = os.umask(0o077)
         try:
             publish_html(out, "NEW PAGE")
         finally:
             os.umask(old)
-        for p in (out, tmp_path / "page.html.gz"):
+        for p in (out, preview_dir / "page.html.gz"):
             assert p.stat().st_mode & 0o777 == publish_mod.PUBLISHED_MODE, \
                 f"{p.name} is {oct(p.stat().st_mode & 0o777)}, not readable by nginx"
 
-    def test_both_files_are_renamed_into_place_not_written_over(self, tmp_path, monkeypatch):
+    def test_both_files_are_renamed_into_place_not_written_over(self, preview_dir, monkeypatch):
         """Renaming is what makes the swap atomic; copying into the live file
         is the bug this replaced."""
         renamed = []
         real_replace = os.replace
         monkeypatch.setattr(publish_mod.os, "replace",
-                            lambda src, dst: renamed.append(Path(dst).name) or real_replace(src, dst))
-        out = tmp_path / "page.html"
+                            lambda src, dst, **k: renamed.append(Path(dst).name) or real_replace(src, dst, **k))
+        out = preview_dir / "page.html"
         publish_html(out, "NEW PAGE")
         assert sorted(renamed) == ["page.html", "page.html.gz"]
 
-    def test_a_symlinked_output_path_stays_a_symlink(self, tmp_path):
-        """An atomic rename onto a symlink replaces the link with a file."""
-        real = tmp_path / "real.html"
+    def test_a_symlinked_output_path_is_refused(self, preview_dir):
+        """live-pages P2a (Codex r2 B1): previews never follow links; a linked target is refused and
+        neither the link nor what it points at changes."""
+        real = preview_dir / "real.html"
         real.write_text("OLD")
-        link = tmp_path / "page.html"
+        link = preview_dir / "page.html"
         link.symlink_to(real)
-        publish_html(link, "NEW PAGE")
-        assert link.is_symlink(), "the symlink was replaced by a plain file"
-        assert real.read_text() == "NEW PAGE"
+        with pytest.raises(Exception):
+            publish_html(link, "NEW PAGE")
+        assert link.is_symlink() and real.read_text() == "OLD"
 
 
 class TestWithdrawnOriginals:

@@ -121,15 +121,33 @@ def _under(p: str, root: Path) -> bool:
 PROD_HOME = Path("/home/ubuntu")
 
 
-def protected_roots(env: Mapping[str, str] | None = None) -> list[Path]:
-    """预览/裸写绝不能落进的目录：C、A、状态目录（生产三处；有 PUBLISH_SH_TEST_ROOT 时再加 <根>/live 整棵）。
-    不读 pin、不 import 固定版本，任何入口（含 publish_html）都能调用。"""
+PREVIEW_ROOT_PROD = PROD_HOME / "tmp" / "gmia-preview"
+
+
+def preview_root(env: Mapping[str, str] | None = None) -> Path:
+    """预览只能写到这一个目录树下（Codex P2a 代码 r2 B1：白名单代替黑名单）。生产＝~/tmp/gmia-preview；
+    测试模式（PUBLISH_SH_TEST_ROOT）＝<根>/preview。路径每一级都不得是链接（publish_html 逐级 O_NOFOLLOW 打开）。"""
     env = os.environ if env is None else env
-    out = [PROD_SITE_ROOT, PROD_HOME / "docs-site", PROD_HOME / ".local" / "state"]
     tr = env.get("PUBLISH_SH_TEST_ROOT", "")
     if tr and os.path.isabs(tr):
-        out.append(Path(tr) / "live")
-    return out
+        return Path(tr) / "preview"
+    return PREVIEW_ROOT_PROD
+
+
+def preview_parts(body_path: Path | str, env: Mapping[str, str] | None = None) -> tuple[Path, tuple[str, ...]]:
+    """(预览根, 相对预览根的各级名字)。请求路径（词法 abspath）与解析路径都必须在预览根下，且相对部分不含 . 或 ..；
+    否则 RefuseError。"""
+    root = preview_root(env)
+    raw = os.fspath(body_path)
+    a = os.path.abspath(raw)
+    r = os.path.realpath(raw)
+    for p in (a, r, a + ".gz", os.path.realpath(raw + ".gz")):
+        if not _under(p, root) or p.rstrip("/") == str(root).rstrip("/"):
+            raise RefuseError(f"预览只能写到 {root} 下（请求 {a}，解析为 {r}）")
+    rel = Path(a).relative_to(root).parts
+    if not rel or any(x in ("", ".", "..") for x in rel):
+        raise RefuseError(f"预览路径不合格：{raw!r}")
+    return root, rel
 
 
 def target_paths(body_path: Path | str) -> list[str]:
@@ -137,14 +155,6 @@ def target_paths(body_path: Path | str) -> list[str]:
     raw = os.fspath(body_path)
     gz_raw = raw + ".gz"
     return [os.path.abspath(raw), os.path.realpath(raw), os.path.abspath(gz_raw), os.path.realpath(gz_raw)]
-
-
-def check_not_protected(paths: list[str], env: Mapping[str, str] | None = None) -> None:
-    """任一路径（请求或解析后）落在受保护目录下 → RefuseError。"""
-    for p in paths:
-        for root in protected_roots(env):
-            if _under(p, root):
-                raise RefuseError(f"预览/裸写目标 {p} 落在受保护目录 {root} 下（C、A、状态目录只能经 live_publish 写）")
 
 
 def is_live_target(mode: Mode, page: str, body_path: Path | str) -> bool:
@@ -160,7 +170,7 @@ def is_live_target(mode: Mode, page: str, body_path: Path | str) -> bool:
         raise RefuseError(f"测试模式下目标落在生产根 {PROD_SITE_ROOT}：拒绝（{body_req}）")
     dep = deploy_root(mode)
     if not any(_under(p, dep) for p in paths):
-        check_not_protected(paths, mode.env)        # 预览：A、状态目录（及测试根整棵）也不许
+        preview_parts(body_path, mode.env)          # 预览：只许预览根下（白名单），其余一律 2
         return False
     want = str(dep / page)
     if os.path.realpath(dep) != str(dep) or os.path.islink(dep):
@@ -307,3 +317,15 @@ def nonterminal_tickets(L: Loaded, page: str) -> list:
         return L.ls.nonterminal_tickets_for([page], L.roots)
     except Exception as e:  # noqa: BLE001
         raise RefuseError(f"交接票读不出：{e}") from e
+
+
+def diagnose() -> int:
+    """日报 pending 分支的只读诊断（Codex r2 D5）：与发布端同一条可信加载路径（生产：pin 版式、安装根、固定版本
+    自检；测试：vendored），然后调固定版本的 `status --json`（纯只读、不拿锁）。不直接执行 pin 的内容。
+    任何一步不成立 → 打「诊断不可用」并返回非 0（调用方只记录，不改原判）。"""
+    try:
+        L = load(mode_from_env())
+        return int(L.lp.main(["status", "--json"]))
+    except Exception as e:  # noqa: BLE001
+        print(f"诊断不可用（{type(e).__name__}: {e}）")
+        return 2

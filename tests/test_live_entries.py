@@ -97,8 +97,8 @@ def test_main_zero_with_warn_prints_warn(w, monkeypatch, capsys):
 
 
 def test_main_honours_output_env_only_in_test_mode(w, monkeypatch, tmp_path):
-    out = tmp_path / "pv" / MAIN
-    out.parent.mkdir()
+    out = w.tr / "preview" / "pv" / MAIN
+    out.parent.mkdir(parents=True)
     monkeypatch.setenv("HEDGE_FUND_RESEARCH_OUTPUT", str(out))
     assert publish.main([]) == 0
     assert out.read_text() == "<html>generated</html>"
@@ -182,8 +182,8 @@ def test_health_uses_20s_lock_wait(w, monkeypatch):
 
 def test_health_preview_out_dir(w, monkeypatch, tmp_path):
     _health_inputs(monkeypatch, stale=False)
-    out = tmp_path / "pv"
-    out.mkdir()
+    out = w.tr / "preview" / "pv"
+    out.mkdir(parents=True)
     assert publish_health.main(["--out", str(out)]) == 0
     assert (out / HEALTH).exists()
     assert w.records(HEALTH)[-1]["result"] == "baseline"

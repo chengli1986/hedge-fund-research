@@ -7,7 +7,7 @@
 - 两页只写 C＝`/var/www/overview/<页>`（＋`.gz`），**不再复制进 `~/docs-site`、不再提交或推送 docs-site**（旧退出码 3 随之取消）。
 - 写线上一律经 `live_publish.py`：GMIA 锁 `~/.local/state/gmia-publish/lock`（日报、月度等 120 秒，健康页等 20 秒）→ 锁内过闸门（读 A 的登记 `metadata/live-pages.json` 必须是 `direct_c`、查交接票）→ 15 步（备份、临时件、意图日志、先 `.gz` 后原件、读回、同次恢复、归档、记录）。
 - 读端从 livepub 固定版本 import：仓根 `livepub.pin` 写着完整路径 `~/.local/lib/livepub/releases/<SHA>/tools/livepub/livepub.py`，每次运行先过它自己的自检（文件集合与回执一致、目录只读）。**pin 读不出、版本没装、自检不过 → 每次都退 2（会告警，不会写错）。卸载或换 livepub 版本之前，先改 GMIA 的 `livepub.pin` 并部署。**
-- `--output`/`--out` 指到 `/var/www/overview` 以外的目录＝预览：原样写文件，不拿锁、不写记录、不过闸门。指到 C 根下但不是本入口那一页（或经过链接）→ 2。
+- 预览只能写到预览根 `~/tmp/gmia-preview/` 下（测试模式 `<根>/preview/`）：`--output`/`--out` 指到那里＝预览，原样写文件，不拿锁、不写记录、不过闸门；路径每一级都不得是链接（逐级 `O_NOFOLLOW` 打开、持目录 fd 写）。指到 C 根下但不是本入口那一页、或预览根以外的任何地方 → 2（Codex P2a r2 B1：白名单）。
 - 生产模式（没有 `PUBLISH_SH_TEST_ROOT`）：要求 uid 1000、不在 pytest 下；出现 `GMIA_LIVE_TEST_*`、`LIVEPAGES_*` → 2；`HEDGE_FUND_RESEARCH_SITE_ROOT`、`HEDGE_FUND_RESEARCH_OUTPUT`、`GMIA_PUBLISH_STATE_ROOT` 被忽略并打 WARN。
 
 ## 2. 状态目录（与 livepub 同格式，文档站巡查与交接票直接读）
@@ -39,7 +39,7 @@
 | 7 | 页面已发，记录没写成 | 新版 | `Stage4:record`，照跑 Stage 5 | 7 | 照提交、SERIOUS「页面已发，记录失败」 | 第 4 节（`--resolve-live --run <ID> --action accept`） |
 | 信号/其他 | 当 6 处理 | | | | | |
 
-查现场：`python3 -I $(cat livepub.pin) status --json`（纯只读，不拿锁，4 页都列）。
+查现场：`cd $G && python3 -I -c 'import sys; sys.path.insert(0, "."); import live_gate; sys.exit(live_gate.diagnose())'`（与发布端同一条可信加载，再调固定版本的 `status --json`；纯只读，不拿锁，4 页都列；不直接执行 pin 内容）。
 
 ## 4. 处置命令（都须用户当次同意；`--consent` 只记录说明文字）
 

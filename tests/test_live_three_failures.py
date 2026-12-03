@@ -128,10 +128,7 @@ def run_daily(tmp_path: Path, env: dict) -> tuple[int, str, bool, bool]:
     stage5 = tmp_path / "stage5-ran"
     diag = tmp_path / "diag-ran"
     (repo / "scripts" / "check_dashboard_html.py").write_text(f"open({str(stage5)!r}, 'w').write('x')\n")
-    stub = tmp_path / "lib" / "releases" / ("b" * 40) / "tools" / "livepub" / "livepub.py"
-    stub.parent.mkdir(parents=True)
-    stub.write_text(f"import sys; open({str(diag)!r}, 'w').write(' '.join(sys.argv[1:]))\n")
-    (repo / "livepub.pin").write_text(str(stub) + "\n")
+    (repo / "live_gate.py").write_text(f"def diagnose():\n    open({str(diag)!r}, 'w').write('x')\n    return 0\n")
     p = subprocess.run(["bash", str(REPO / "run_pipeline.sh")], capture_output=True, text=True,
                        env={**env, "HOME": str(home)}, timeout=120)
     return p.returncode, p.stdout + p.stderr, stage5.exists(), diag.exists()

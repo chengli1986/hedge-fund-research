@@ -19,7 +19,7 @@ filled. Inventing metrics for the stages that have not been audited yet would
 put numbers on a wall that nobody has checked -- worse than a blank.
 
     python3 scripts/publish_health.py              # build and publish to /var/www/overview
-    python3 scripts/publish_health.py --out DIR    # preview elsewhere (no lock, no record)
+    python3 scripts/publish_health.py --out DIR    # preview under ~/tmp/gmia-preview/ only (no lock, no record)
     python3 scripts/publish_health.py --json       # print the model, write nothing
     python3 scripts/publish_health.py --baseline-live | --resolve-live ... | --clear-orphans-live
 
@@ -563,7 +563,7 @@ def load_inputs(now: datetime) -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build the stage-1 health page")
     parser.add_argument("--out", help="write the page to this directory instead of the deploy "
-                                      "directory (a preview: no lock, no record)")
+                                      "directory: a preview, only under ~/tmp/gmia-preview/ (no lock, no record)")
     parser.add_argument("--json", action="store_true", help="print the model and write nothing")
     import live_publish
     live_publish.add_admin_args(parser)

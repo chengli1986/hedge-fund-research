@@ -11,6 +11,7 @@ GMIA 入口以子进程真跑（publish.py / scripts/publish_health.py，生成�
 from __future__ import annotations
 
 import gzip
+import json
 import os
 import shutil
 import subprocess
@@ -92,10 +93,14 @@ class Drill:
         if not registry_only:
             for p in PAGES:
                 files["pages/" + p] = (self.w.c / p).read_bytes()
-        cur = self.w.a.git("rev-parse", "HEAD")
-        t_r = self.w.a.commit(files, "T_r legacy")
-        self.w.a.git("reset", "-q", "--hard", cur)
-        return t_r
+        # Codex r2 B3：候选 T_r 建在 Kd（文档站取证克隆），A 里还没有这个对象；check-tr 从 Kd 读
+        self.kd = self.w.tr.parent / "kd"
+        if not self.kd.exists():
+            subprocess.run(["git", "clone", "-q", str(self.bare), str(self.kd)], check=True)
+        kd = Repo(self.kd, init=False)
+        kd.git("fetch", "-q", "origin")
+        kd.git("reset", "-q", "--hard", self.w.a.git("rev-parse", "HEAD"))
+        return kd.commit(files, "T_r legacy")
 
     # ---- 现场
     def cron(self, b: bytes) -> None:
@@ -121,8 +126,10 @@ class Drill:
 
     def land(self, tid: str, h: str, t: str) -> None:
         tk, roots = self.tk, self.w.roots
+        if getattr(self, "kd", None) and self.w.a.git("cat-file", "-t", t, check=False) != "commit":
+            self.w.a.git("fetch", "-q", str(self.kd), t)                     # 把 T 取进 A（V0.8 §5，L-1 之前）
         n = tk.op_check(roots, tid, op="start", h=h, t=t, r=h)
-        self.w.a.git("push", "-q", "-f", "origin", f"{t}:refs/heads/main")
+        self.w.a.git("push", "-q", "-f", "origin", f"{t}:refs/heads/main")    # 推 B
         fd = self.fs.open_lock(tk.op_lock_path(roots, tid, n), create=False)
         try:
             assert self.fs.flock_wait(fd, 1)
@@ -215,7 +222,7 @@ def test_b3_registry_only_tr_is_rejected_before_supersede(dr):
     t_r = dr.make_tr(registry_only=True)
     r = _open_rollback(dr, tid, t_r)
     dr.tk.drain(dr.w.roots, r, wait_s=5)
-    rc, out = dr.checks("check-tr", "--a", str(dr.w.roots.registry_repo), "--h", dr.t, "--t", t_r,
+    rc, out = dr.checks("check-tr", "--kd", str(dr.kd), "--h", dr.t, "--t", t_r, "--tid", r,
                         "--pages", ",".join(PAGES))
     assert rc == 1 and "字节不同" in out, out
     assert dr.stage(tid) == "registry_landed"                  # 没接替：原票仍在，回退票还能撤
@@ -231,7 +238,7 @@ def test_h2_interrupted_after_deployed_rollback_ticket(dr):
     r = _open_rollback(dr, tid, t_r)
     dr.both_refuse()
     tk.drain(roots, r, wait_s=5)
-    rc, out = dr.checks("check-tr", "--a", str(roots.registry_repo), "--h", dr.t, "--t", t_r,
+    rc, out = dr.checks("check-tr", "--kd", str(dr.kd), "--h", dr.t, "--t", t_r, "--tid", r,
                         "--pages", ",".join(PAGES))
     assert rc == 0, out                                        # 接替前三项核对
     tk.supersede(roots, r)
@@ -353,8 +360,11 @@ def test_b4_p0_generation_only_verification_leaves_a_and_c_untouched(dr, tmp_pat
     snap = lambda: (w.a.git("rev-parse", "HEAD"), w.a.git("status", "--porcelain"),  # noqa: E731
                     w.a.git("ls-remote", "origin", "refs/heads/main"), w.c_bytes(MAIN), w.c_bytes(HEALTH))
     before = snap()
+    import json as _json
+    sys.path.insert(0, str(REPO / "tests"))
+    from test_dashboard_prepublish import ARTICLES       # 能过预检的代表性数据（预检不过时脚本退 4，见 test_live_r2）
     data = tmp_path / "articles.jsonl"
-    data.write_text("")
+    data.write_text("".join(_json.dumps(a, ensure_ascii=False) + "\n" for a in ARTICLES))
     p = subprocess.run(["bash", str(REPO / "scripts" / "p2a_p0_verify.sh"), str(REPO), "6e9257c", str(data)],
                        capture_output=True, text=True, timeout=300, env={**w.env, "HOME": str(tmp_path / "home")})
     assert p.returncode == 0, p.stdout + p.stderr
@@ -454,3 +464,23 @@ def test_publish_sh_dry_run_refuses_both_pages_after_handover(dr, kd_export):
         assert p.returncode == 2, out
         assert "direct_c" in out or "已交接" in out, out
         assert w.c_bytes(page)[0] is not None
+
+
+def test_r2_quiesce_with_leading_dashes_accepted_by_ticket_cli(dr):
+    """Codex r2：清单原命令里 `--quiesce='--name gmia-'`（值以 -- 开头）能被固定 CLI 收下并记进票；然后撤票。"""
+    lp_py = REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub" / "livepub.py"
+    cmd = [sys.executable, "-I", str(lp_py), "ticket", "open", "--a", str(dr.w.roots.registry_repo),
+           "--kind", "handover", "--pages", ",".join(PAGES), "--H", dr.h, "--T", dr.t, "--deploy-sha", dr.d,
+           "--deploy-repo", str(dr.dep.path), "--approved-ops", "start,resume",
+           "--cron-stopped-sha256", dr.fs.sha256_bytes(CRON_STOPPED),
+           "--cron-restore-sha256", dr.fs.sha256_bytes(CRON_RESTORE),
+           "--quiesce", "run_pipeline.sh", "--quiesce", "python3 publish.py", "--quiesce", "publish_health.py",
+           "--quiesce", "wrapper-profile-refresh.sh", "--quiesce", "wrapper-auto-promote.sh",
+           "--quiesce", "wrapper-fetcher-synthesis.sh", "--quiesce", "wrapper-candidate-discovery.sh",
+           "--quiesce=--name gmia-", "--evidence", "演练：清单原命令"]
+    p = subprocess.run(cmd, env=dr.w.env, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stderr
+    t = json.loads([x for x in p.stdout.splitlines() if x.startswith("{")][0])
+    assert "--name gmia-" in t["quiesce_patterns"] and len(t["quiesce_patterns"]) == 8
+    dr.cron(CRON_RESTORE)
+    dr.tk.abort(dr.w.roots, t["tid"], evidence="演练完撤票")

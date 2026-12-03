@@ -168,8 +168,8 @@ def test_a_gz_with_a_damaged_body_fails_the_check_instead_of_crashing(tmp_path, 
 
 # ── checked BEFORE it goes live ───────────────────────────────────────────────
 
-def test_publish_keeps_yesterdays_page_when_the_check_fails(tmp_path, monkeypatch):
-    out = tmp_path / "page.html"
+def test_publish_keeps_yesterdays_page_when_the_check_fails(preview_dir, monkeypatch):
+    out = preview_dir / "page.html"
     out.write_text("yesterday", encoding="utf-8")
     monkeypatch.setattr(publish, "load_articles", lambda: list(ARTICLES))
     real = publish.generate_html
@@ -177,11 +177,11 @@ def test_publish_keeps_yesterdays_page_when_the_check_fails(tmp_path, monkeypatc
     monkeypatch.setattr(sys, "argv", ["publish.py", "--output", str(out)])
     assert publish.main() == publish.PRECHECK_FAILED
     assert out.read_text(encoding="utf-8") == "yesterday"
-    assert not (tmp_path / "page.html.gz").exists()
+    assert not (preview_dir / "page.html.gz").exists()
 
 
-def test_publish_goes_live_when_the_check_passes(tmp_path, monkeypatch):
-    out = tmp_path / "page.html"
+def test_publish_goes_live_when_the_check_passes(preview_dir, monkeypatch):
+    out = preview_dir / "page.html"
     monkeypatch.setattr(publish, "load_articles", lambda: list(ARTICLES))
     monkeypatch.setattr(sys, "argv", ["publish.py", "--output", str(out)])
     assert publish.main() == 0
