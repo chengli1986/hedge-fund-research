@@ -434,7 +434,14 @@ def _b2_setup(dr, tmp_path, monkeypatch, clock: str):
                                                  livepub=str(S_LIVEPUB), tr=str(dr.w.tr), extra=["--at", at]))
             r = subprocess.run([sys.executable, str(pw)], capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
-                pytest.skip(f"真实时刻 {at} 不在闸门窗口内（恢复版 crontab 本身就被拒）：{r.stdout.strip().splitlines()[-2:]}")
+                import re as _re
+                refuse = [ln for ln in r.stdout.splitlines() if ln.startswith("REFUSE: ")]
+                timing = _re.compile(r"REFUSE: \S+ (starts at \d\d:\d\dZ \(within \d+ min\)"
+                                     r"|started \d\d:\d\dZ, may run until \S+ \(\+\d+ min buffer\))$")
+                # 只有「退出 1 且每条拒绝都是时间冲突」才算窗口外（Codex b2-r2 MEDIUM）；其他非零一律失败并带全量诊断
+                assert r.returncode == 1 and refuse and all(timing.fullmatch(x) for x in refuse), \
+                    (r.returncode, r.stdout, r.stderr)
+                pytest.skip(f"真实时刻 {at} 不在闸门窗口内（恢复版 crontab 本身就被拒）：{refuse}")
     # 不删 PYTEST*：switch_a 在 pytest 下自查「cron-swap 锁不是生产目录、crontab 来源不是 crontab -l」（Codex b2-r1 MAJOR）；
     # livepub 子进程只拿 HOME/PATH/LANG＋显式测试根，不受影响。
     monkeypatch.setenv("PUBLISH_SH_TEST_ROOT", str(dr.w.tr))
