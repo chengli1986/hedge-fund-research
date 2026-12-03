@@ -462,65 +462,28 @@ def _newer_tickets(L, t: dict) -> list[str] | None:
         return None
 
 
-def _restore_released(L, args, swap: str, ws: str, wr: str, reinstall: str) -> int:
-    """Codex r6 MAJOR：已放行票「只恢复表」这一整段（重判最新票 → 读表 → 余量 → 安装 → 读回）与建票互斥。
-    锁序与建票端一致：先拿 livepub 的票目录锁（tickets.ticket_lock，同一锁文件、同样 flock），持锁期间 cron_swap 与读表
-    各自短暂拿 cron-swap.lock（我们自己不长期持 cron 锁，免得挡住 cron_swap 子进程）。票目录锁 --wait 秒内拿不到 → 退 4。"""
-    tk = sys.modules.get("tickets")
-    if tk is None or not hasattr(tk, "ticket_lock"):
-        print("STOP: 固定版本里找不到 tickets.ticket_lock（crontab 未动）")
-        return 1
-    print("入口检查通过；等票目录锁（与建票互斥）", flush=True)
-    try:
-        cm = tk.ticket_lock(L.roots, wait_s=args.wait)
-        cm.__enter__()
-    except Exception as e:  # noqa: BLE001
-        print(f"STOP: 票目录锁拿不到（{e}）：结果不确定，crontab 未动；稍后重跑本命令")
+def _released_status(L, args, ws: str, wr: str) -> int:
+    """r6c（主会话 12-03）：票已 released 时本命令不再动表（删掉「只恢复表」分支及其票目录锁）。
+    只在 cron-swap 锁下读一次表：已是恢复版 → 0；仍是停旧版 → 退 1，停下报用户；锁忙 → 4；其他 → 2。"""
+    cur = _cron_sha(L, args.wait)
+    if cur == BUSY:
+        print("STOP: cron-swap 锁拿不到（可能有安装子进程在途）：结果不确定，稍后重跑本命令")
         return 4
-    try:
-        try:
-            t = _ticket(L, args.tid)
-        except live_gate.LiveError as e:
-            print(f"STOP: 持锁重读票失败：{e}（crontab 未动）")
-            return 1
-        newer = _newer_tickets(L, t)
-        if newer is None or newer or t.get("stage") != "released":
-            print(f"STOP: 持票目录锁重核：有比 {args.tid} 更新的票（{', '.join(sorted(newer or [])) or '读不出'}）"
-                  f"或票不再是 released（{t.get('stage')}）：只允许对最新那张票恢复（crontab 未动）")
-            return 1
-        cur = _cron_sha(L, args.wait)
-        if cur == BUSY:
-            print("STOP: cron-swap 锁拿不到（可能有安装子进程在途）：结果不确定，稍后重跑本命令")
-            return 4
-        if cur == wr:
-            print("票已 released、crontab 已是恢复版：已完成，不动")
-            return 0
-        if cur != ws:
-            print(f"STOP: 票已 released，crontab 却既不是停旧版也不是恢复版（{str(cur)[:12]}）：人工处理")
-            return 2
-        print("票已 released、crontab 仍是停旧版：只恢复 crontab")
-        if not _margin_ok(L, args.restore_file):
-            return 1
-        rc = _cron_swap(swap, args.restore_file, ws, wr, retries=args.busy_retries, wait=args.wait)
-        back = _cron_sha(L, args.wait)
-        if back == BUSY:
-            print(f"STOP: 恢复后读回时 cron-swap 锁拿不到（cron_swap rc={rc}）：结果不确定，稍后重跑本命令")
-            return 4
-        if rc == 0 and back == wr:
-            print("已恢复 crontab 并读回：完成")
-            return 0
-        print(f"STOP: 恢复没成功（cron_swap rc={rc}，读回 {str(back)[:12]}）。票已终态，停旧版是安全状态；"
-              f"人工读回后重跑本命令，或：{reinstall}")
-        return 4 if rc == 4 else 1
-    finally:
-        cm.__exit__(None, None, None)
+    if cur == wr:
+        print("票已 released、crontab 已是恢复版：已完成，不动")
+        return 0
+    if cur == ws:
+        print("STOP：票已放行但定时行仍停旧，人工处置，报用户（crontab 未动、票未动）")
+        return 1
+    print(f"STOP: 票已 released，crontab 却既不是停旧版也不是恢复版（{str(cur)[:12]}）：人工处理，报用户")
+    return 2
 
 
 def restore_and_release(args) -> int:
     """Codex r3/r4 M5。放行结果以「持久票读回＋crontab 读回」联合判定：
       票 released 且表＝恢复版 → 0（CLI 报错也算成，只警告）；票 released 而表不是恢复版 → 不重新停旧，退 2 给出命令；
       票仍 verified 或读不出 → 立即装回停旧版（安全方向）并读回，退 1，给出下一步。
-    票已 released、表是停旧版（上次读不出票时停回去的）→ 重核余量后只恢复表。cron_swap 退 4 → 读回表与票再分支。
+    票已 released（本命令入口时）→ 不动表：表已是恢复版 → 0；仍是停旧版 → 退 1，停下报用户（r6c）。cron_swap 退 4 → 读回表与票再分支。
     恢复前按当下时刻重核离下一个旧 GMIA 任务的余量，不足 60 分钟不恢复。"""
     L = _loaded()
     swap = _swap_path(args)
@@ -550,7 +513,7 @@ def restore_and_release(args) -> int:
     reinstall = (f"python3 {swap} install --file {args.restore_file} --expect-current-sha256 {ws} "
                  f"--expect-new-sha256 {wr}")
     if t.get("stage") == "released":
-        return _restore_released(L, args, swap, ws, wr, reinstall)
+        return _released_status(L, args, ws, wr)
     if t.get("stage") != "verified":
         print(f"STOP: 票在 {t.get('stage')}，只有 verified 能放行（crontab 未动）")
         return 1
@@ -606,8 +569,8 @@ def restore_and_release(args) -> int:
                 print(f"WARN: release CLI 退 {rc_rel}，但读回票已 released、crontab＝恢复版：按完成处理")
             print("4. 读回票＝released、crontab＝恢复版：完成")
             return 0
-        print(f"STOP: 票已 released（不再重新停旧），crontab 读回却是 {str(cur)[:12]}：人工读回；是停旧版就重跑本命令"
-              f"（只恢复表），或：{reinstall}")
+        print(f"STOP: 票已 released（不再重新停旧），crontab 读回却是 {str(cur)[:12]}：人工处置，报用户"
+              f"（参考命令：{reinstall}）")
         return 2
     print(f"release 没成功（{why or f'release rc={rc_rel}'}；读回票 {stg}）：立即装回停旧版 crontab")
     r = _restop(L, swap, args.stopped_file, ws, wr, args.busy_retries, args.wait)
@@ -615,8 +578,8 @@ def restore_and_release(args) -> int:
         return 4
     if r == 1:
         if stg is None:
-            print("STOP: 已重新停旧。票读不出：查明后若票其实已 released，重跑本命令（只恢复表）；仍是 verified → "
-                  "重扫进程/cwd/锁 → reverify → 重跑")
+            print("STOP: 已重新停旧。票读不出：查明后若票其实已 released → 票已放行但定时行仍停旧，人工处置，报用户；"
+                  "仍是 verified → 重扫进程/cwd/锁 → reverify → 重跑")
         else:
             print("STOP: 已重新停旧。下一步：照第 1 步第 5 项实际重扫进程、cwd、锁（结果写进 evidence）→ "
                   "`ticket reverify --tid <R> --evidence …` → 再跑本命令")

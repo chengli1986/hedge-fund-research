@@ -876,17 +876,15 @@ def test_r4_margin_to_next_old_job_checked_at_restore_time(dr, swap, tmp_path):
     assert _now_cron(dr) == CRON_STOPPED and dr.stage(r) == "verified"
 
 
-def test_r4_released_ticket_with_stopped_crontab_only_restores(dr, swap, tmp_path):
-    """上次票读不出时停回了旧版、票其实已 released → 重跑本命令只恢复表（重核余量），不碰票。"""
+def test_r6c_released_ticket_with_stopped_crontab_stops_for_user(dr, swap, tmp_path):
+    """r6c（主会话 12-03）：票已 released、crontab 仍是停旧版 → 不再自动恢复：退 1、提示人工处置报用户，表不动、票不动。"""
     r = _verified_rollback(dr)
     s, rf = _cron_files(dr, tmp_path)
     assert _rr(dr, swap, s, rf, r)[0] == 0
     dr.cron(CRON_STOPPED)
-    rc, out = _rr(dr, swap, s, rf, r, now="2026-12-03T19:00:00Z")
-    assert rc == 1 and "不足 60 分钟" in out, out             # 余量不足：仍不恢复
     rc, out = _rr(dr, swap, s, rf, r)
-    assert rc == 0, out
-    assert _now_cron(dr) == CRON_RESTORE and dr.stage(r) == "released"
+    assert rc == 1 and "票已放行但定时行仍停旧，人工处置，报用户" in out, out
+    assert _now_cron(dr) == CRON_STOPPED and dr.stage(r) == "released"
 
 
 def test_r6_restop_reads_under_cron_swap_lock_and_exits_4_while_install_in_flight(dr, swap, tmp_path):
@@ -945,47 +943,6 @@ def test_r6_restore_and_release_refuses_old_ticket_when_newer_ticket_exists(dr, 
     dr.cron(CRON_STOPPED)
     rc, out = _rr(dr, swap, s, rf, r)
     assert rc == 1 and "更新的票" in out, out
-    assert _now_cron(dr) == CRON_STOPPED and dr.stage(t2["tid"]) == "verified"
-
-
-def _newer_ticket_like(dr, r: str) -> dict:
-    from datetime import datetime, timedelta, timezone
-    d = Path(dr.w.roots.live_state) / "handover-tickets"
-    t = json.loads((d / f"{r}.json").read_text())
-    later = datetime.strptime(t["created_utc"], "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc) + timedelta(minutes=5)
-    return dict(t, tid=f"{t['kind']}-{later.strftime('%Y%m%dT%H%M%SZ')}-0d0e0f", stage="verified",
-                created_utc=later.strftime("%Y-%m-%dT%H:%M:%S.%fZ"))
-
-
-def test_r6b_released_restore_is_mutually_exclusive_with_ticket_creation(dr, swap, tmp_path):
-    """Codex r6 MAJOR：旧 released 票的恢复命令先过入口「最新票」检查，等锁期间新票落盘（建票端持票目录锁）→
-    拿到锁后必须重核、拒绝，表保持停旧。"""
-    r = _verified_rollback(dr)
-    s, rf = _cron_files(dr, tmp_path)
-    assert _rr(dr, swap, s, rf, r)[0] == 0 and dr.stage(r) == "released"
-    dr.cron(CRON_STOPPED)
-    tdir = Path(dr.w.roots.live_state) / "handover-tickets"
-    fd = dr.fs.open_lock(tdir / ".lock")
-    import fcntl
-    fcntl.flock(fd, fcntl.LOCK_EX)                             # 建票端：持票目录锁、正在建新票
-    p = subprocess.Popen([sys.executable, str(REPO / "scripts" / "p2a_handover_checks.py"), "restore-and-release",
-                          "--tid", r, "--stopped-file", str(s), "--restore-file", str(rf), "--cron-swap", str(swap),
-                          "--wait", "20"],
-                         env={**dr.w.env, "P2A_CHECKS_TEST_NOW": SAFE_NOW, "PYTHONUNBUFFERED": "1"},
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=dr.w.tr)
-    lines = []
-    try:
-        for ln in p.stdout:                                    # 等旧命令过了入口检查
-            lines.append(ln)
-            if "等票目录锁" in ln:
-                break
-        t2 = _newer_ticket_like(dr, r)
-        (tdir / f"{t2['tid']}.json").write_text(json.dumps(t2))   # 新票在旧命令等锁时落盘
-    finally:
-        os.close(fd)
-    rest, _ = p.communicate(timeout=120)
-    out = "".join(lines) + rest
-    assert p.returncode == 1 and "更新的票" in out, out
     assert _now_cron(dr) == CRON_STOPPED and dr.stage(t2["tid"]) == "verified"
 
 
