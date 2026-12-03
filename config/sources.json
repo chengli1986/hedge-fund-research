@@ -1428,6 +1428,32 @@
         "sort": "date_desc"
       },
       "listing_template_active": true
+    },
+    {
+      "id": "gcm-grosvenor",
+      "strategy_tags": [
+        "private_equity",
+        "real_assets",
+        "private_credit",
+        "multi_asset"
+      ],
+      "name": "GCM Grosvenor",
+      "short_name": "GCM Grosvenor",
+      "url": "https://www.gcmgrosvenor.com/feed/",
+      "method": "rss",
+      "frequency": "monthly",
+      "description": "Chicago-based alternative asset manager (~$98B AUM as of 30 September 2026; Nasdaq: GCMG), founded in 1971 by Richard Elden as one of the first multi-manager hedge fund investors. Builds customized and commingled programs across private equity, infrastructure, real estate, credit and absolute return, with a large co-investment and secondaries business and a long-running emerging and diverse manager franchise.",
+      "notable_authors": [],
+      "expected_hostname": "gcmgrosvenor.com",
+      "listing_template": {
+        "type": "rss_feed",
+        "feed": "url",
+        "categories": [
+          "Investment Perspectives"
+        ],
+        "sort": "date_desc"
+      },
+      "listing_template_active": true
     }
   ]
 }

@@ -112,6 +112,7 @@ BADGE_COLORS: dict[str, str] = {
     "oakmark": "#308010",                   # Oakmark oak-leaf green (same grid search with all 55 existing: min RGB dist 49.4 — 49.4 to #1e7f3e Brookfield, 52.6 to #556b2f KKR olive; WCAG AA 5.0:1 on white)
     "eagle-capital": "#b048c0",             # Eagle orchid (same grid search with all 56 existing: min RGB dist 49.5 — 49.5 to #9034e0 Fiera, 51.9 to #9b6be0 GMO, 51.9 to #a31fa3 Loomis; WCAG AA 4.6:1 on white)
     "partners-capital": "#8800c8",          # Partners violet (grid search with all 57 existing, contrast 4.5-9: min RGB dist 55.0 — 55.0 to Hamilton Lane, 55.3 to Loomis, 57.8 to Fiera; WCAG AA 7.3:1 on white)
+    "gcm-grosvenor": "#a00078",             # GCM Grosvenor raspberry (grid search with all 58 existing, contrast 4.5-9: min RGB dist 50.7 — 50.7 to Research Affiliates, 51.9 to Natixis, 53.1 to Loomis; WCAG AA 7.6:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -531,6 +532,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "2001 年由 Stan Miranda 与 Paul Dimitruk 在伦敦创立的全球外包投资办公室（OCIO），管理资产约 $77B。为大学捐赠基金、基金会、家族与资深投资人担任全权委托的首席投资官，跨公开市场、对冲基金、私募股权、风险投资、房地产与基础设施构建定制化多资产组合。",
         "notable_en": "Runs endowment-style portfolios for foundations and families through a global manager network; publishes the \"Inflections\" macro notes and annual \"Insights\" asset-class outlooks.",
         "notable_zh": "以捐赠基金模式为基金会与家族管理组合，依托全球外部管理人网络；定期发布「Inflections」宏观短评与年度「Insights」各资产类别展望。",
+    },
+    "gcm-grosvenor": {
+        "founded": "1971", "aum": "~$98B", "hq": "Chicago, USA",
+        "type_en": "Alternative Asset Manager (Multi-Manager / Private Markets)", "type_zh": "另类资产管理（多管理人 / 私募市场）",
+        "desc_zh": "总部位于芝加哥的另类资产管理公司（纳斯达克：GCMG），1971 年由 Richard Elden 创立，是最早的多管理人对冲基金投资机构之一，管理规模约 $98B。为机构与个人投资者构建定制化及混合型组合，覆盖私募股权、基础设施、房地产、信贷与绝对收益，共同投资与二级市场业务规模较大。",
+        "notable_en": "Pioneered the multi-manager hedge fund portfolio in 1971 and has invested in private markets for clients since 1999; runs one of the longest-standing emerging and diverse manager programs, and publishes \"Investment Perspectives\" research on continuation vehicles, co-investments and real estate platforms.",
+        "notable_zh": "1971 年开创多管理人对冲基金组合，1999 年起为客户投资私募市场；运营历史最长的新兴及多元化管理人计划之一，「Investment Perspectives」研究系列聚焦接续基金、共同投资与房地产平台化等主题。",
     },
 }
 

@@ -66,7 +66,7 @@ being worth building.
 | polen-capital | SSR HubSpot /insights grid of `a.ih-featured__card` / `a.ih-card` links (the card is the link), `h2, h3` title, "Month YYYY · N min read" meta: `date_separator=·` + `date_part=before`; `path_prefix=/insights/`. Quarterly commentaries are dated "Q3 2026" (no day, `date` stays empty). Webinar pages hold only a subscribe box and the extractor refuses them (title-only). Template-only (auto-promoted 2026-11-24, no hand-written function) |
 | partners-capital | SSR WordPress /insights/ grid of `a.insight-card` links (the card is the link), `.insight-card__title` + `.insight-card__date`; `path_prefix=/insights/`, `sort=date_desc`. "Inflections" notes carry the body on the page; reports carry a short lead plus a /wp-content/uploads/ PDF that the extractor reads when it opens with the title. Template-only (auto-promoted 2026-11-30, no hand-written function) |
 
-## TEMPLATE — rss_feed (11)
+## TEMPLATE — rss_feed (12)
 
 | source | note |
 | --- | --- |
@@ -81,6 +81,7 @@ being worth building.
 | madison-investments | WordPress site feed `/feed/`, every item an Insights post dated pubDate (podcast episodes carry a full transcript in the page body), no filter needed; `sort`. Template-only (auto-promoted 2026-11-06, no hand-written function) |
 | crescat-capital | WordPress category feed of the research letters (`/category/.../research-letter-performance-update-crescat-updates/feed/`), every item a letter dated pubDate, no filter needed; `sort`. The extractor cuts the contact block and disclosures that end every letter. Template-only (auto-promoted 2026-11-22, no hand-written function) |
 | oakmark | WordPress category feed of the commentary posts (`/news-insights/category/commentary/feed/`): quarterly market commentaries and per-fund quarterly letters, every item dated pubDate, no filter needed. Template-only (auto-promoted 2026-11-27, no hand-written function) |
+| gcm-grosvenor | WordPress site feed `/feed/` mixes press releases, events and "In the News" items with research (10 items, 5 research, checked 2026-12-03); the `categories` whitelist ("Investment Perspectives") keeps only the research pieces, dated pubDate; `sort`. Video pieces carry a ~400-char blurb and the extractor refuses them (title-only). Template-only (auto-promoted 2026-12-03, no hand-written function) |
 
 ## TEMPLATE — api_json (3)
 

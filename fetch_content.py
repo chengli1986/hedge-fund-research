@@ -3176,6 +3176,45 @@ def _fetch_content_partners_capital(article: dict) -> Optional[tuple[Path, str]]
     return (content_path, "ok")
 
 
+def _fetch_content_gcm_grosvenor(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch GCM Grosvenor insight content via requests (SSR WordPress/Elementor).
+
+    The listing is the site RSS feed filtered to "Investment Perspectives"
+    (an rss_feed template). The article body is the Elementor post-content
+    widget (`.elementor-widget-theme-post-content`); the risk disclosure and
+    footnotes sit in separate text-editor widgets outside it (measured
+    2026-12-03: Continuation Vehicles ~11.2k chars, Emerging Managers ~8.7k,
+    "In Conversation" ~5.8k). Video pieces carry only a ~400-char blurb there
+    and are refused (title-only). The site answered one 429 during testing,
+    so a failed fetch is simply retried the next night.
+    """
+    url = article["url"]
+    log.info("  GCM Grosvenor: fetching article page %s", url)
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        log.error("  GCM Grosvenor: fetch failed: %s", e)
+        return None
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    body = soup.select_one(".elementor-widget-theme-post-content")
+    if body is None:
+        log.warning("  GCM Grosvenor: no post-content widget on page: %s", url)
+        return None
+    for tag in body.select("script, style, aside, nav, form, button"):
+        tag.decompose()
+    text = _normalize_html(str(body), "p, li, h2, h3, h4")
+    if not _check_min_content_length(text, 500):
+        log.warning("  GCM Grosvenor: extracted text too short (%d chars)", len(text))
+        return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  GCM Grosvenor: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3235,6 +3274,7 @@ CONTENT_FETCHERS = {
     "oakmark": _fetch_content_oakmark,
     "eagle-capital": _fetch_content_eagle_capital,
     "partners-capital": _fetch_content_partners_capital,
+    "gcm-grosvenor": _fetch_content_gcm_grosvenor,
 }
 
 
