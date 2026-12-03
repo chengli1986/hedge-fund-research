@@ -2171,8 +2171,9 @@ def publish_html(output_file: Path, html_content: str) -> Path:
     directory swapped mid-way cannot redirect the write. Anything else is refused (RefuseError, 2).
 
     Stage-4 audit behaviour kept: both files are staged beside the target and renamed into place only
-    after both were written; if the second rename fails the first is put back; temp names are
-    registered before writing so a half-written temp file is always removed.
+    after both were written; if the second rename fails the first is put back; a temp name is
+    registered right after its O_EXCL create succeeds, so a half-written temp file of this run is
+    always removed and a same-named file that was already there is never touched (Codex r3 MEDIUM).
     """
     import live_gate
     root, rel = live_gate.preview_parts(output_file)
@@ -2202,11 +2203,11 @@ def publish_html(output_file: Path, html_content: str) -> Path:
         try:
             for target, kind in ((name, "html"), (gz_name, "gz")):
                 tmp = f".{target}.tmp{os.getpid()}"
-                staged.append((tmp, target))
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                              0o600, dir_fd=dfd)
-                os.fchmod(fd, PUBLISHED_MODE)    # a 0600 temp file would be unreadable to nginx
+                staged.append((tmp, target))     # Codex r3 MEDIUM：只登记本次 O_EXCL 建出来的临时件，同名旧件不清
                 with os.fdopen(fd, "wb") as raw:
+                    os.fchmod(raw.fileno(), PUBLISHED_MODE)    # a 0600 temp file would be unreadable to nginx
                     if kind == "html":
                         raw.write(html_content.encode("utf-8"))
                     else:

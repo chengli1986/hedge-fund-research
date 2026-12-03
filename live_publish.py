@@ -430,6 +430,55 @@ def append_record(ctx: Ctx, sd: Path, rec: dict) -> None:
         raise OSError("记录重读不符")
 
 
+def cut_records(ctx: Ctx, sd: Path, off: int) -> None:
+    """把 records.jsonl 截到 off 并 fsync（注入点 records_cut_fsync 在 fsync 之前；失败抛 OSError，调用方按 6 处理）。"""
+    os.truncate(sd / "records.jsonl", off)
+    fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        ctx.point("records_cut_fsync")
+        os.fsync(fdr)
+    finally:
+        os.close(fdr)
+
+
+def append_resumable(ctx: Ctx, sd: Path, rec: dict, st: Mapping, save: Callable[[dict], None]) -> str:
+    """可续跑的追加（Codex r3 M2/M4）。第一次：记录文件尾部须完好（否则来源不明 → 6），先把「起始偏移、此前完整前缀的
+    sha256、预期行的 sha256」经 save() 落盘，再追加。续跑（st 里已有起始偏移）：前缀摘要与预期行摘要须一致；偏移之后
+    恰是预期行 → 已写成（只 fsync）；是预期行的真前缀（自己的半行）→ 只截这段再追加；空 → 追加；其他 → 6，不截。
+    返回 "appended" 或 "present"。追加本身失败 → RecordError（7）；落盘偏移、截尾失败 → OSError（调用方按 6）。"""
+    line = ctx.fs.dumps_line(rec)
+    whole = ctx.fs.read_regular(sd / "records.jsonl", 256 << 20)
+    if "append_offset" not in st:
+        if _tail_cut(ctx, whole) != len(whole):
+            raise PendingError("记录尾部有来源不明的字节（本次还没开始追加，无法证明属于本次）：不截，保留现场")
+        save({"append_offset": len(whole), "append_prefix_sha256": ctx.fs.sha256_bytes(whole),
+              "append_line_sha256": ctx.fs.sha256_bytes(line)})
+    else:
+        off = st.get("append_offset")
+        if not isinstance(off, int) or isinstance(off, bool) or not 0 <= off <= len(whole) \
+                or ctx.fs.sha256_bytes(whole[:off]) != st.get("append_prefix_sha256"):
+            raise PendingError("记录文件在本次追加起点之前的内容变了：停，保留现场")
+        if st.get("append_line_sha256") != ctx.fs.sha256_bytes(line):
+            raise PendingError("预期记录行与落盘的追加意图不符：停，保留现场")
+        rest = whole[off:]
+        if rest == line:
+            fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                os.fsync(fdr)
+            finally:
+                os.close(fdr)
+            return "present"
+        if rest:
+            if not line.startswith(rest):
+                raise PendingError("记录文件在本次追加起点之后有不属于本次的字节：不截，保留现场")
+            cut_records(ctx, sd, off)
+    try:
+        append_record(ctx, sd, rec)
+    except Exception as e:  # noqa: BLE001
+        raise RecordError(f"记录没写成：{e}") from e
+    return "appended"
+
+
 # ================================================================ 第 4 步：自动结案（§2.5）
 
 def try_auto_close(ctx: Ctx, sd: Path, page: str, p: Path) -> bool:
@@ -810,24 +859,83 @@ def save_baseline_bytes(ctx: Ctx, sd: Path, rid: str, page: str, body: bytes | N
     return str(hd)
 
 
-def _never_initialised(sd: Path, present: list[str]) -> bool:
+BASELINE_INTENT = "baseline-intent.json"
+
+
+def _never_initialised(sd: Path, present: list[str], intent: dict | None = None) -> bool:
     """状态目录是否「从未有过本页的任何历史」：只允许 preserve 建的 handover/rollback-*、以及首次初始化中断留下的
-    空子目录和空 records.jsonl。有底稿目录、备份、归档、运行/处置日志、非空记录 → False（证据可能被删，交给人工）。"""
+    空子目录和空 records.jsonl。有底稿目录、备份、归档、运行/处置日志、非空记录 → False（证据可能被删，交给人工）。
+    Codex r3 M4：有本页的底稿意图（intent）时，另外只认它自己的 handover/<运行ID> 与它的意图文件；records.jsonl
+    非空只在意图落盘的追加起点是 0 时认（偏移之后的字节是不是本次的，由 append_resumable 逐字节核）。"""
     allowed = {"handover", "runs", "backup", "archive", "resolve", "records.jsonl"}
+    own = intent.get("run_id") if intent else None
+    if own:
+        allowed.add(BASELINE_INTENT)
     if not set(present) <= allowed:
         return False
     try:
         for sub in ("runs", "backup", "archive", "resolve"):
-            if sub in present and os.listdir(sd / sub):
+            names = os.listdir(sd / sub) if sub in present else []
+            if sub == "runs":           # r3 M4：每次运行（含被拒的底稿尝试）都写 runs/<运行ID>.exit，它不是状态历史
+                names = [n for n in names if not (RUN_RE.fullmatch(n[:-5]) and n.endswith(".exit"))]
+            if names:
                 return False
-        if "handover" in present and any(not re.fullmatch(r"rollback-[0-9]{8}T[0-9]{6}Z", n)
+        if "handover" in present and any(not re.fullmatch(r"rollback-[0-9]{8}T[0-9]{6}Z", n) and n != own
                                          for n in os.listdir(sd / "handover")):
             return False
-        if "records.jsonl" in present and os.lstat(sd / "records.jsonl").st_size:
+        if "records.jsonl" in present and os.lstat(sd / "records.jsonl").st_size \
+                and not (own and intent.get("append_offset") == 0):
             return False
     except OSError:
         return False
     return True
+
+
+def _trust_anchor(ctx: Ctx) -> Path:
+    """读保全清单的起点（同 docs-site a-status `_trust_anchor`，fix/live-pages-rollback-tr 0b52a403）：测试根＝roots.outer
+    或 roots.root；生产根＝生产用户家目录（其下 .local/state/gmia-publish/… 每一级都不跟随链接）。"""
+    r = ctx.roots
+    if r.test:
+        return Path(r.outer if r.outer is not None else r.root)
+    return ctx.ls._prod_home()
+
+
+def _read_nofollow(anchor: Path, parts: tuple[str, ...], limit: int = 1 << 20) -> bytes:
+    """Codex r3 M1：从可信根 anchor 起，每一级以 O_DIRECTORY|O_NOFOLLOW 持目录描述符往下开，末级 O_NOFOLLOW 读且须是
+    普通文件（照 a-status `_read_nofollow`）。任何一级是链接、不是目录、是 . / .. 或读不出 → OSError。"""
+    if not parts or any(x in ("", ".", "..") or "/" in x for x in parts):
+        raise OSError(f"路径分段不合法：{parts}")
+    dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fds: list[int] = []
+    try:
+        fds.append(os.open(anchor, dflags))
+        for part in parts[:-1]:
+            fds.append(os.open(part, dflags, dir_fd=fds[-1]))
+        fds.append(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fds[-1]))
+        if not _stat.S_ISREG(os.fstat(fds[-1]).st_mode):
+            raise OSError(f"{parts[-1]} 不是普通文件")
+        chunks, n = [], 0
+        while True:
+            b = os.read(fds[-1], 1 << 16)
+            if not b:
+                break
+            n += len(b)
+            if n > limit:
+                raise OSError(f"{parts[-1]} 超过 {limit} 字节")
+            chunks.append(b)
+        return b"".join(chunks)
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
+def _read_preserved_sums(ctx: Ctx, sums: Path) -> bytes:
+    anchor = _trust_anchor(ctx)
+    try:
+        rel = Path(sums).relative_to(anchor)
+    except ValueError:
+        raise OSError(f"{sums} 不在可信根 {anchor} 之下") from None
+    return _read_nofollow(anchor, rel.parts)
 
 
 def _check_c_equals_preserved(ctx: Ctx, t: dict, page: str, sd: Path, body: bytes | None, gz: bytes | None) -> None:
@@ -840,8 +948,9 @@ def _check_c_equals_preserved(ctx: Ctx, t: dict, page: str, sd: Path, body: byte
     if d.parent != sd / "handover" or not re.fullmatch(r"rollback-[0-9]{8}T[0-9]{6}Z", d.name):
         raise RefuseError(f"保全目录 {d} 不在本页状态目录 handover/rollback-<UTC> 下")
     try:
-        data = ctx.fs.read_regular(d / "SHA256SUMS")
-    except OSError as e:
+        ctx.roots.verify_path(d / "SHA256SUMS")         # 测试根：路径上不得有链接（生产根为空操作）
+        data = _read_preserved_sums(ctx, d / "SHA256SUMS")
+    except Exception as e:  # noqa: BLE001 — OSError、RegistryError
         raise RefuseError(f"保全清单读不出：{e}") from e
     if ctx.fs.sha256_bytes(data) != pr.get("sha256sums"):
         raise RefuseError("保全清单 sha256 与票里记的不符")
@@ -855,6 +964,83 @@ def _check_c_equals_preserved(ctx: Ctx, t: dict, page: str, sd: Path, body: byte
         got = "absent" if b is None else ctx.fs.sha256_bytes(b)
         if want.get(f"C/{name}") != got:
             raise RefuseError(f"C/{name} 与本票保全不一致：先按获批清单处置，不能补底稿")
+
+
+def _baseline_manifest(ctx: Ctx, page: str, body: bytes | None, gz: bytes | None) -> bytes:
+    lines = []
+    for name, b in ((page, body), (page + ".gz", gz)):
+        lines.append(f"absent  C/{name}" if b is None else f"{ctx.fs.sha256_bytes(b)}  C/{name}")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def _baseline_bytes_ok(ctx: Ctx, hd: Path, page: str, body: bytes | None, gz: bytes | None) -> bool:
+    """底稿目录 hd 是否已完整且恰是这对字节（清单与每个文件都核）。"""
+    try:
+        if ctx.fs.read_regular(hd / "SHA256SUMS", 1 << 16) != _baseline_manifest(ctx, page, body, gz):
+            return False
+        for name, b in ((page, body), (page + ".gz", gz)):
+            if b is None:
+                if os.path.lexists(hd / "C" / name):
+                    return False
+            elif ctx.fs.read_regular(hd / "C" / name, len(b) + 1) != b:
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def _c_digest(ctx: Ctx, body: bytes | None, gz: bytes | None) -> dict:
+    return {"html": None if body is None else ctx.fs.sha256_bytes(body),
+            "gz": None if gz is None else ctx.fs.sha256_bytes(gz)}
+
+
+def _read_baseline_intent(ctx: Ctx, sd: Path, present: list[str]) -> dict | None:
+    if BASELINE_INTENT not in present:
+        return None
+    try:
+        obj = ctx.fs.loads(ctx.fs.read_regular(sd / BASELINE_INTENT, 1 << 20))
+    except Exception as e:  # noqa: BLE001
+        raise PendingError(f"底稿意图 {BASELINE_INTENT} 读不出（{e}）：保留现场，人工处理") from e
+    if not isinstance(obj, dict) or not RUN_RE.fullmatch(str(obj.get("run_id"))):
+        raise PendingError(f"底稿意图 {BASELINE_INTENT} 不合格：保留现场，人工处理")
+    return obj
+
+
+def _write_baseline_intent(ctx: Ctx, sd: Path, obj: dict) -> None:
+    ctx.point("baseline_intent")
+    ctx.fs.atomic_write_json(sd / BASELINE_INTENT, obj)
+
+
+def _finish_baseline(ctx: Ctx, run: Run, sd: Path, page: str, intent: dict, body: bytes | None,
+                     gz: bytes | None) -> int:
+    """底稿意图已落盘之后的步骤（首次与续跑同一段）：底稿字节（已完整且相同就不重写；本运行 ID 自己的残缺目录先删）
+    → 可续跑追加记录 → 删意图。"""
+    rid, rec = intent["run_id"], intent["record"]
+    hd = sd / "handover" / rid
+    if not _baseline_bytes_ok(ctx, hd, page, body, gz):
+        try:
+            st = os.lstat(hd)
+        except FileNotFoundError:
+            st = None
+        except OSError as e:
+            raise PendingError(f"底稿目录 {hd} 读不出：{e}") from e
+        if st is not None:
+            if not _stat.S_ISDIR(st.st_mode):
+                raise PendingError(f"底稿目录 {hd} 不是目录：保留现场")
+            import shutil
+            shutil.rmtree(hd)                              # 只删本意图自己的运行 ID 目录（残缺）
+            ctx.fs.fsync_dir(hd.parent)
+        save_baseline_bytes(ctx, sd, rid, page, body, gz)
+    ctx.point("baseline_after_bytes")
+    append_resumable(ctx, sd, rec, intent, lambda f: _write_baseline_intent(ctx, sd, dict(intent, **f)))
+    try:
+        os.unlink(sd / BASELINE_INTENT)
+        ctx.fs.fsync_dir(sd)
+    except OSError as e:
+        run.warn.append(f"底稿记录已写成，但意图文件没删掉（{e}）：下次 --baseline-live 会认出已完成并删掉")
+    run.run_id = rid
+    run.info = {"html_sha256": rec["html_sha256"], "gz_sha256": rec["gz_sha256"], "result": rec["result"]}
+    return 0
 
 
 def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str | None, wait_s: float) -> int:
@@ -882,7 +1068,8 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
             present = sorted(os.listdir(sd)) if os.path.lexists(sd) else []
         except Exception as e:  # noqa: BLE001
             raise RefuseError(f"状态目录读不出：{e}") from e
-        fresh = _never_initialised(sd, present)        # 首次（含首次初始化中断）；有任何历史证据就不是（r2 M1）
+        intent = _read_baseline_intent(ctx, sd, present) if present else None   # r3 M4：未完成的底稿
+        fresh = _never_initialised(sd, present, intent)  # 首次（含首次初始化中断）；有任何历史证据就不是（r2 M1）
         try:
             sd = ensure_state_dir(ctx, page) if fresh else sd
         except OSError as e:
@@ -897,6 +1084,8 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
         bad = nonterminal_logs(ctx, sd) + nonterminal_logs(ctx, sd, "resolve", frozenset({"done"}))
         if bad:
             raise PendingError(f"有非终态日志 {[x.name for x in bad]}，--baseline-live 拒绝")
+        if intent is not None:
+            return _resume_baseline(ctx, run, sd, page, intent, tks, consent, rb, fresh)
         recs = read_records(ctx, sd)
         cur_b, cur_g = c_pair(ctx, page)
         if rb:
@@ -928,15 +1117,46 @@ def baseline(ctx: Ctx, run: Run, *, page: str, allow_absent: bool, consent: str 
                           body=body, gz=gz, backup_dir=None, result=result, archive_res=None, now=now,
                           with_source=False)
         rec["note"] = ("ticket " + ",".join(t["tid"] for t in tks)) if tks else f"consent: {consent}"
-        rec["baseline_dir"] = save_baseline_bytes(ctx, sd, rid, page, body, gz)
+        rec["baseline_dir"] = str(sd / "handover" / rid)
+        # Codex r3 M4：先落盘底稿意图（绑定票或当次同意、页、C 摘要、预期记录），再写底稿字节与记录；中断后同参数续跑
+        intent = {"v": 1, "run_id": rid, "page": page, "tickets": [t["tid"] for t in tks],
+                  "consent": None if tks else consent, "c": _c_digest(ctx, body, gz), "record": rec,
+                  "started_utc": ctx.fs.iso(now)}
         try:
-            append_record(ctx, sd, rec)
-        except Exception as e:  # noqa: BLE001
-            raise RecordError(f"底稿记录没写成：{e}") from e
-        run.info = {"html_sha256": rec["html_sha256"], "gz_sha256": rec["gz_sha256"], "result": result}
-        return 0
+            _write_baseline_intent(ctx, sd, intent)
+        except OSError as e:
+            raise NotWrittenError(f"底稿意图没写成：{e}") from e
+        return _finish_baseline(ctx, run, sd, page, intent, body, gz)
     finally:
         os.close(fd)
+
+
+def _resume_baseline(ctx: Ctx, run: Run, sd: Path, page: str, intent: dict, tks: list, consent: str | None,
+                     rb: list, fresh: bool) -> int:
+    """续跑未完成的底稿（Codex r3 M4）：同一页、同一授权（同一组票；或都没有票、都带当次同意）、C 仍是意图里那对字节；
+    回退票下另核「从未初始化」（只多出本意图自己的东西）与 C＝本票保全。不成立 → 2/6，不动任何东西。"""
+    rid, rec = intent["run_id"], intent.get("record")
+    if intent.get("page") != page or not isinstance(rec, dict) or rec.get("run_id") != rid \
+            or rec.get("page") != page or rec.get("result") not in ("baseline", "absent") \
+            or rec.get("baseline_dir") != str(sd / "handover" / rid):
+        raise PendingError(f"底稿意图 {rid} 与本页不符或缺预期记录：保留现场，人工处理")
+    if intent.get("tickets") != [t["tid"] for t in tks]:
+        raise RefuseError(f"有未完成的底稿 {rid}：续跑的授权（票 {[t['tid'] for t in tks]}）与意图里的"
+                          f"（{intent.get('tickets')}）不同")
+    if not tks and not ((intent.get("consent") or "").strip() and (consent or "").strip()):
+        raise RefuseError(f"有未完成的底稿 {rid}（无票）：续跑须带当次同意 --consent")
+    want_note = ("ticket " + ",".join(intent["tickets"])) if intent["tickets"] else f"consent: {intent.get('consent')}"
+    if rec.get("note") != want_note:
+        raise PendingError(f"底稿意图 {rid} 的预期记录与授权不符：保留现场")
+    body, gz = c_pair(ctx, page)
+    if _c_digest(ctx, body, gz) != intent.get("c") or \
+            (rec["html_sha256"], rec["gz_sha256"]) != (intent["c"]["html"], intent["c"]["gz"]):
+        raise PendingError(f"底稿 {rid}：C 在意图之后变了：停，保留现场")
+    if rb:
+        if not fresh:
+            raise RefuseError("回退票下本页除这份未完成底稿外还有别的历史证据：交给人工")
+        _check_c_equals_preserved(ctx, rb[0], page, sd, body, gz)
+    return _finish_baseline(ctx, run, sd, page, intent, body, gz)
 
 
 # ================================================================ resolve（§2.5）
@@ -1139,12 +1359,6 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 raise RefuseError(f"有未完成的处置 {rid}：续跑的授权（票 {ticket_id!r}）与意图里的（{log.get('ticket')!r}）不同")
             if "tail_offset" not in log and log.get("phase") == "intent":
                 raise PendingError(f"处置 {rid} 的意图缺记录尾部证据（旧格式）：不盲截，保留现场")
-            if action == "accept" and log.get("phase") in ("intent", "truncated"):
-                cb, cg = c_pair(ctx, page)
-                now_c = {"html": None if cb is None else ctx.fs.sha256_bytes(cb),
-                         "gz": None if cg is None else ctx.fs.sha256_bytes(cg)}
-                if now_c != (log.get("evidence") or {}).get("c_now"):
-                    raise PendingError(f"处置 {rid}：C 在意图之后又变了（accept 只接受意图时的 C）：停，保留现场")
             if run_arg:
                 try:
                     _bound_run_log(ctx, sd, page, run_arg)
@@ -1221,12 +1435,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
             elif log["phase"] != "intent":
                 tail = b""
             if tail:
-                os.truncate(sd / "records.jsonl", cut)
-                fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
-                try:
-                    os.fsync(fdr)
-                finally:
-                    os.close(fdr)
+                cut_records(ctx, sd, cut)
             ctx.point("resolve_after_truncate")
             # 3 过闸门（同一次持锁内再核一次），然后执行动作
             reg3 = live_gate.gate(ctx.L, page, allow_ticket=ticket_id)
@@ -1239,6 +1448,12 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                         raise PendingError("恢复写入或读回失败（处置日志保留，重跑续上）")
                 _check_action_post(ctx, page, action)
                 ab, ag = c_pair(ctx, page)
+                if action == "accept":
+                    # Codex r3 M3：首次与续跑都用「生成记录的这同一对字节」核意图里的 C 摘要（accept 只接受意图时的 C）
+                    got_c = {"html": None if ab is None else ctx.fs.sha256_bytes(ab),
+                             "gz": None if ag is None else ctx.fs.sha256_bytes(ag)}
+                    if got_c != (log.get("evidence") or {}).get("c_now"):
+                        raise PendingError(f"处置 {rid}：C 在意图之后又变了（accept 只接受意图时的 C）：停，保留现场")
                 res0 = {"restore": "restored", "accept": "accepted", "accept-absent": "absent"}[action]
                 if action == "restore" and ab is None and ag is None:
                     res0 = "absent"
@@ -1262,7 +1477,7 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 raise PendingError(f"处置 {rid} 的预期记录与已确认的结果不符（{bad}）：停，保留现场")
             result = want_rec.get("result")
             existing = [r for r in _parse_complete_lines(ctx, sd) if _field(r, "resolve_id") == rid]
-            if existing:
+            if existing and "append_offset" not in log:     # 旧格式日志（追加前没落盘起点）且已写成
                 r = existing[-1]
                 if len(existing) != 1 or ctx.ls.record_line_problem(r, page) \
                         or _record_mismatch(ctx, r, run_arg=run_arg, backup_id=backup_id, action=action, exp=exp,
@@ -1275,22 +1490,8 @@ def resolve(ctx: Ctx, run: Run, *, page: str, run_arg: str | None, mismatch: boo
                 finally:
                     os.close(fdr)
             else:
-                # r2 M2：上次追加若只写出半行，且这半行恰是本 RID 预期行的前缀 → 只截这半行（证明属于自己）；
-                # 其他尾部 → 不碰，保留现场
-                tail4, cut4, _w4 = _records_tail(ctx, sd)
-                if tail4:
-                    if b"\n" in tail4 or not ctx.fs.dumps_line(want_rec).startswith(tail4):
-                        raise PendingError(f"处置 {rid}：记录尾部有不属于本次的字节：停，保留现场")
-                    os.truncate(sd / "records.jsonl", cut4)
-                    fdr = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
-                    try:
-                        os.fsync(fdr)
-                    finally:
-                        os.close(fdr)
-                try:
-                    append_record(ctx, sd, want_rec)
-                except Exception as e:  # noqa: BLE001
-                    raise RecordError(f"处置记录没写成：{e}") from e
+                # Codex r3 M2：首次追加前先落盘起始偏移、前缀摘要、预期行摘要；续跑只修该偏移之后属于本 RID 的字节
+                append_resumable(ctx, sd, want_rec, log, lambda f: phase(log["phase"], **f))
             phase("recorded")
             ctx.point("resolve_after_record")
             clear_orphan_intents(ctx, sd, page, run, "处置后 C＝本次记录")
