@@ -466,21 +466,27 @@ def test_publish_sh_dry_run_refuses_both_pages_after_handover(dr, kd_export):
         assert w.c_bytes(page)[0] is not None
 
 
-def test_r2_quiesce_with_leading_dashes_accepted_by_ticket_cli(dr):
-    """Codex r2：清单原命令里 `--quiesce='--name gmia-'`（值以 -- 开头）能被固定 CLI 收下并记进票；然后撤票。"""
+def test_r3_checklist_open_command_verbatim(dr):
+    """Codex r3 BLOCKER 1：从清单第 2 步的代码块逐字取建票命令（只替换 $LP、尖括号占位与部署检出路径，按清单约定补
+    `--a`），交 bash 执行；`--quiesce='--name gmia-'` 等 8 个片段必须原样进票。然后撤票。"""
+    import shlex
+    text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
+    blk = text[text.index("### 第 2 步 建票 `open`"):]
+    cmd = blk[blk.index("```\n") + 4:blk.index("\n```", blk.index("```\n") + 4)]
     lp_py = REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub" / "livepub.py"
-    cmd = [sys.executable, "-I", str(lp_py), "ticket", "open", "--a", str(dr.w.roots.registry_repo),
-           "--kind", "handover", "--pages", ",".join(PAGES), "--H", dr.h, "--T", dr.t, "--deploy-sha", dr.d,
-           "--deploy-repo", str(dr.dep.path), "--approved-ops", "start,resume",
-           "--cron-stopped-sha256", dr.fs.sha256_bytes(CRON_STOPPED),
-           "--cron-restore-sha256", dr.fs.sha256_bytes(CRON_RESTORE),
-           "--quiesce", "run_pipeline.sh", "--quiesce", "python3 publish.py", "--quiesce", "publish_health.py",
-           "--quiesce", "wrapper-profile-refresh.sh", "--quiesce", "wrapper-auto-promote.sh",
-           "--quiesce", "wrapper-fetcher-synthesis.sh", "--quiesce", "wrapper-candidate-discovery.sh",
-           "--quiesce=--name gmia-", "--evidence", "演练：清单原命令"]
-    p = subprocess.run(cmd, env=dr.w.env, capture_output=True, text=True, timeout=120)
+    subs = {"$LP": f"{shlex.quote(sys.executable)} -I {shlex.quote(str(lp_py))}", "<H>": dr.h, "<T>": dr.t,
+            "<D>": dr.d, "<CRON_STOPPED>": dr.fs.sha256_bytes(CRON_STOPPED),
+            "<CRON_RESTORE>": dr.fs.sha256_bytes(CRON_RESTORE), "/home/ubuntu/hedge-fund-research": str(dr.dep.path)}
+    for k, v in subs.items():
+        cmd = cmd.replace(k, v)
+    cmd = cmd.replace('--evidence "<第 1 步读回：时刻、crontab 摘要、进程与 cwd 扫描结果、锁、用户确认>"',
+                      "--evidence 演练 --a " + shlex.quote(str(dr.w.roots.registry_repo)))
+    assert "<" not in cmd, cmd
+    p = subprocess.run(["bash", "-c", cmd], env=dr.w.env, capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stderr
     t = json.loads([x for x in p.stdout.splitlines() if x.startswith("{")][0])
-    assert "--name gmia-" in t["quiesce_patterns"] and len(t["quiesce_patterns"]) == 8
+    assert t["quiesce_patterns"] == ["run_pipeline.sh", "python3 publish.py", "publish_health.py",
+                                     "wrapper-profile-refresh.sh", "wrapper-auto-promote.sh",
+                                     "wrapper-fetcher-synthesis.sh", "wrapper-candidate-discovery.sh", "--name gmia-"]
     dr.cron(CRON_RESTORE)
     dr.tk.abort(dr.w.roots, t["tid"], evidence="演练完撤票")
