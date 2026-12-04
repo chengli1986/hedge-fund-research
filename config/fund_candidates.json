@@ -6026,9 +6026,9 @@
     "source": "manual",
     "status": "visitable",
     "strategy_tags": [
-      "event_driven",
       "private_credit",
-      "multi_asset"
+      "multi_asset",
+      "real_assets"
     ],
     "research_url": "https://www.sculptor.com/news/insights",
     "official_domain": "www.sculptor.com",
@@ -6060,10 +6060,10 @@
     "fit_score": 0.76,
     "last_validated_at": "2026-11-25T09:03:06.729715+08:00",
     "quality": "MEDIUM",
-    "quality_score": 0.58,
-    "topics": "credit, asset-based finance, convertible arb, multi-strategy",
-    "notes": "Sparse Q&A pieces; Oct-2026 items are videos",
-    "last_deep_analyzed_at": "2026-11-25T01:03:54Z",
+    "quality_score": 0.5,
+    "topics": "private credit, asset-based finance, multi-strategy",
+    "notes": "Open index but only 1-4 pieces/yr, recent ones videos",
+    "last_deep_analyzed_at": "2026-12-04T01:03:34Z",
     "template_attempts": [
       {
         "at": "2026-11-27T01:07:53+00:00",
