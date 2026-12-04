@@ -14901,9 +14901,7 @@
       "days_with_articles": 7,
       "avg_quality_score": 0.67,
       "newest_article_date": "2026-12-02"
-    }
-  ],
-  "active_trials": [
+    },
     {
       "id": "sculptor-capital",
       "name": "Sculptor Capital Management",
@@ -14913,7 +14911,7 @@
       "quality": "MEDIUM",
       "topics": "credit, asset-based finance, convertible arb, multi-strategy",
       "start_date": "2026-11-28",
-      "end_date": null,
+      "end_date": "2026-12-04",
       "daily_checks": {
         "2026-11-28": {
           "accessible": true,
@@ -15034,10 +15032,30 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-04": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-10-13",
+          "article_urls": [
+            "https://www.sculptor.com/news/2026-10-13-asset-based-finance-structure-collateral-control",
+            "https://www.sculptor.com/news/2026-10-13-credit-investing-across-the-spectrum-and-cycle",
+            "https://www.sculptor.com/news/2026-10-13-multi-strategy-dynamic-capital-allocation",
+            "https://www.sculptor.com/news/2026-10-13-real-estate-where-non-traditional-meets-opportunity",
+            "https://www.sculptor.com/news/2026-10-13-sculptor-built-on-collaboration-and-continuity",
+            "https://www.sculptor.com/news/2025-11-18-convertible-arbitrage-market-dynamics",
+            "https://www.sculptor.com/news/2025-11-01-what-we-see-unlocking-value-across-the-vast-universe-of-asset-based-finance",
+            "https://www.sculptor.com/news/2024-06-11-opportunistic-lending-era-replaces-default-cycle",
+            "https://www.sculptor.com/news/2024-06-05-convertible-arbitrage-market-dynamics",
+            "https://www.sculptor.com/news/2024-04-03-merger-arbitrage-revisited"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
-      "auto_decided": false,
-      "outcome": null,
+      "auto_decided": true,
+      "outcome": "pass",
       "quality_samples": [
         {
           "sampled": 3,
@@ -15178,9 +15196,22 @@
           "error": "No new (un-sampled) article links available",
           "day": 6,
           "date": "2026-12-03"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No new (un-sampled) article links available",
+          "day": 7,
+          "date": "2026-12-04"
         }
-      ]
+      ],
+      "total_articles": 70,
+      "days_with_articles": 7,
+      "avg_quality_score": 0.627,
+      "newest_article_date": "2026-10-13"
     }
   ],
-  "last_summary_sent_date": "2026-12-03"
+  "active_trials": [],
+  "last_summary_sent_date": "2026-12-04"
 }
