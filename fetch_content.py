@@ -3215,6 +3215,50 @@ def _fetch_content_gcm_grosvenor(article: dict) -> Optional[tuple[Path, str]]:
     return (content_path, "ok")
 
 
+def _fetch_content_sculptor_capital(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch Sculptor insight content via requests (SSR Bootstrap pages).
+
+    The listing is /news/insights (a card_list template). Written pieces
+    ("In Our View" / "What We See" / Q&A) keep each paragraph in
+    `div.text-lg` blocks; short video pages put their blurb in `div.content`.
+    Both sit beside long legal blocks (`.disclaimer`, `.disclaimer-text`,
+    several thousand chars) that are dropped first (measured 2026-12-04:
+    Convertible Arbitrage 2025 ~10k body chars, Merger Arbitrage 2024 ~9k;
+    the 2026-10-13 strategy videos carry ~450 chars and are refused,
+    title-only).
+    """
+    url = article["url"]
+    log.info("  Sculptor: fetching article page %s", url)
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        log.error("  Sculptor: fetch failed: %s", e)
+        return None
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    main = soup.select_one("main")
+    if main is None:
+        log.warning("  Sculptor: no <main> on page: %s", url)
+        return None
+    for tag in main.select("script, style, aside, nav, form, button, "
+                           ".disclaimer, .disclaimer-text"):
+        tag.decompose()
+    text = _normalize_html(
+        str(main),
+        "div.text-lg p, div.text-lg li, div.content p, div.content li, "
+        "div.quote-content p, h2, h3",
+    )
+    if not _check_min_content_length(text, 500):
+        log.warning("  Sculptor: extracted text too short (%d chars)", len(text))
+        return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  Sculptor: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3275,6 +3319,7 @@ CONTENT_FETCHERS = {
     "eagle-capital": _fetch_content_eagle_capital,
     "partners-capital": _fetch_content_partners_capital,
     "gcm-grosvenor": _fetch_content_gcm_grosvenor,
+    "sculptor-capital": _fetch_content_sculptor_capital,
 }
 
 

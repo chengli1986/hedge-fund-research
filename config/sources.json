@@ -1454,6 +1454,31 @@
         "sort": "date_desc"
       },
       "listing_template_active": true
+    },
+    {
+      "id": "sculptor-capital",
+      "strategy_tags": [
+        "private_credit",
+        "multi_asset",
+        "real_assets"
+      ],
+      "name": "Sculptor Capital Management",
+      "short_name": "Sculptor",
+      "url": "https://www.sculptor.com/news/insights",
+      "method": "ssr",
+      "frequency": "quarterly",
+      "description": "New York-based alternative asset manager (~$38B AUM as of 31 December 2025), founded in 1994 by Daniel Och as Och-Ziff and renamed Sculptor in 2019; owned by Rithm Capital since November 2023. Runs multi-strategy hedge funds alongside credit (opportunistic, asset-based finance, CLOs), convertible and merger arbitrage, and real estate.",
+      "notable_authors": [],
+      "expected_hostname": "sculptor.com",
+      "content_probe_top_n": 6,
+      "listing_template": {
+        "type": "card_list",
+        "fetch": "requests",
+        "card": "div.news-card",
+        "link": "a.title",
+        "date": "span.date"
+      },
+      "listing_template_active": true
     }
   ]
 }

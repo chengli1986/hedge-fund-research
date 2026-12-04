@@ -113,6 +113,7 @@ BADGE_COLORS: dict[str, str] = {
     "eagle-capital": "#b048c0",             # Eagle orchid (same grid search with all 56 existing: min RGB dist 49.5 — 49.5 to #9034e0 Fiera, 51.9 to #9b6be0 GMO, 51.9 to #a31fa3 Loomis; WCAG AA 4.6:1 on white)
     "partners-capital": "#8800c8",          # Partners violet (grid search with all 57 existing, contrast 4.5-9: min RGB dist 55.0 — 55.0 to Hamilton Lane, 55.3 to Loomis, 57.8 to Fiera; WCAG AA 7.3:1 on white)
     "gcm-grosvenor": "#a00078",             # GCM Grosvenor raspberry (grid search with all 58 existing, contrast 4.5-9: min RGB dist 50.7 — 50.7 to Research Affiliates, 51.9 to Natixis, 53.1 to Loomis; WCAG AA 7.6:1 on white)
+    "sculptor-capital": "#0000f8",          # Sculptor electric blue (grid search with all 59 existing, contrast 4.5-9: min RGB dist 49.3 — 49.3 to Crescat, 67.9 to RBC BlueBay, 82.9 to MSCI; WCAG AA 8.9:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -539,6 +540,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "总部位于芝加哥的另类资产管理公司（纳斯达克：GCMG），1971 年由 Richard Elden 创立，是最早的多管理人对冲基金投资机构之一，管理规模约 $98B。为机构与个人投资者构建定制化及混合型组合，覆盖私募股权、基础设施、房地产、信贷与绝对收益，共同投资与二级市场业务规模较大。",
         "notable_en": "Pioneered the multi-manager hedge fund portfolio in 1971 and has invested in private markets for clients since 1999; runs one of the longest-standing emerging and diverse manager programs, and publishes \"Investment Perspectives\" research on continuation vehicles, co-investments and real estate platforms.",
         "notable_zh": "1971 年开创多管理人对冲基金组合，1999 年起为客户投资私募市场；运营历史最长的新兴及多元化管理人计划之一，「Investment Perspectives」研究系列聚焦接续基金、共同投资与房地产平台化等主题。",
+    },
+    "sculptor-capital": {
+        "founded": "1994", "aum": "~$38B", "hq": "New York, USA",
+        "type_en": "Alternative Asset Manager (Multi-Strategy HF / Credit / Real Estate)", "type_zh": "另类资产管理（多策略对冲基金 / 信贷 / 房地产）",
+        "desc_zh": "纽约另类资产管理机构，1994 年由 Daniel Och 以 Och-Ziff 之名创立，2019 年更名 Sculptor，2023 年 11 月被 Rithm Capital 收购；管理规模约 $38B（2025 年底）。业务涵盖多策略对冲基金、机会型信贷与资产支持融资（ABF）、CLO、可转债与并购套利以及房地产。",
+        "notable_en": "One of the original large multi-strategy hedge funds (Och-Ziff, NYSE-listed 2007); its insights are long-form PM Q&As such as \"In Our View: Convertible Arbitrage Market Dynamics\" and \"What We See\" credit pieces on asset-based finance.",
+        "notable_zh": "最早一批大型多策略对冲基金之一（Och-Ziff，2007 年在纽交所上市）；研究以投资主管长篇问答为主，如「In Our View」可转债套利系列与「What We See」资产支持融资/信贷专题。",
     },
 }
 
