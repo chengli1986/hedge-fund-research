@@ -5893,11 +5893,33 @@
             "date": "2026-02-12"
           }
         ]
+      },
+      {
+        "at": "2026-12-05T18:01:33+00:00",
+        "type": "api_json",
+        "spec": {
+          "type": "api_json",
+          "endpoint": "/bin/ubs/caas/v2/searchContentAbstracts",
+          "params": {
+            "language": "en"
+          },
+          "items": "documents",
+          "title": "fields.title",
+          "url": "fields.targetUrl",
+          "date": "fields.as_displayDate",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.ubs.com/global/en/assetmanagement/insights.html",
+        "ok": false,
+        "rows": 0,
+        "problems": [
+          "HTTPError: 403 Client Error: Forbidden for url: https://www.ubs.com/bin/ubs/caas/v2/searchContentAbstracts?language=en"
+        ]
       }
     ],
-    "synthesis_attempted_at": "2026-11-28T18:03:44.403283+00:00",
+    "synthesis_attempted_at": "2026-12-05T18:01:42.334026+00:00",
     "synthesis_outcome": "failed",
-    "synthesis_failure_reason": "requests/curl get Akamai 403 on every ubs.com URL (incl. robots.txt, sitemap.xml); Playwright loads /assetmanagement/insights.html (200) with 27 dated sdactivitystreamtile cards, but every card dated after 2026-02-12 is a cross-divisional-adp repost (WM CIO Paul Donovan/house view, Investment Bank, Swiss retail guides on inheritance law/mortgages); UBS AM's own cards are 7 pinned pieces dated 2023-11-17..2026-02-12. Section URLs (investment-outlook.html, asset-class-perspectives*.html, thematic-viewpoints.html) render the hub (canonical=insights.html); market-updates.html has 0 dated cards; the-red-thread.html timed out at networkidle 25s. A card_list on the hub with path_prefix /global/en/assetmanagement/insights/ technically returns 10 dated rows but all are reposts, so it was not recorded; the AM-only investment-outlook prefix returned 1 row. Untried: the CaaS listing API /bin/ubs/caas/v2/searchContentAbstracts (POST, only callable inside a browser session past Akamai)."
+    "synthesis_failure_reason": "2026-12-05: tried the CaaS listing API that was untried last time. Inside a Playwright session on /global/en/assetmanagement/insights.html the page's own POSTs to /bin/ubs/caas/v2/searchContentAbstracts show the AM-only query (includePaths /content/sites/global/en/assetmanagement, ~30 asset-management:* tags incl. red-thread, macro-monthly, hedge-funds) returns totalHits=11, newest as_displayDate 2026-02-12 ('Rebuilding diversification'); every newer card comes from separate queries over wealthmanagement/Paul Donovan (1352 hits), investment-bank (49) and ch/services/guide (337) reposts. A hand-built POST with tagSelectionLogic '()' got 401. Outside a browser the same endpoint answers 403 (curl and try_template api_json attempt), so no template can reach it. Earlier (2026-11-28): Akamai 403 on every ubs.com URL via requests; hub card_list with AM path_prefix returned 1 row. Net: no source of fresh UBS AM-authored articles (none since 2026-02-12)."
   },
   {
     "id": "eagle-capital",
