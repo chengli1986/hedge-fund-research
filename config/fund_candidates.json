@@ -6171,7 +6171,7 @@
     "name": "Calamos Investments",
     "homepage_url": "https://www.calamos.com",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "visitable",
     "strategy_tags": [
       "multi_asset",
       "equity",
@@ -6191,7 +6191,7 @@
         "path": "insights/education"
       }
     ],
-    "status_since": "2026-12-02T09:03:06.395816+08:00",
+    "status_since": "2026-12-06T02:00:49.983195+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-01T09:04:14.031454+08:00",
     "added_at": "2026-12-01",
@@ -6215,6 +6215,54 @@
     "quality": "MEDIUM",
     "quality_score": 0.5,
     "topics": "multi-asset, convertibles, equity, fixed income",
-    "notes": "Quarterly outlooks, product-tied; only 5 items/yr"
+    "notes": "Quarterly outlooks, product-tied; only 5 items/yr",
+    "template_attempts": [
+      {
+        "at": "2026-12-05T18:00:44+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "requests",
+          "card": "div.media-body",
+          "link": "a",
+          "date": "p.literature-date",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.calamos.com/insights/",
+        "ok": true,
+        "rows": 5,
+        "dated": 5,
+        "problems": [],
+        "sample": [
+          {
+            "title": "Calamos Investment Team Outlooks, October 2026",
+            "url": "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+            "date": "2026-10-01"
+          },
+          {
+            "title": "Calamos Investment Team Outlooks, July 2026",
+            "url": "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+            "date": "2026-07-01"
+          },
+          {
+            "title": "The Case for Strategic Convertible Allocations",
+            "url": "https://www.calamos.com/globalassets/media/documents/product-literature/commentary/case-for-strategic-convertible-allocations.pdf",
+            "date": "2026-05-08"
+          }
+        ]
+      }
+    ],
+    "listing_template": {
+      "type": "card_list",
+      "fetch": "requests",
+      "card": "div.media-body",
+      "link": "a",
+      "date": "p.literature-date",
+      "sort": "date_desc"
+    },
+    "listing_url": "https://www.calamos.com/insights/",
+    "expected_hostname": "calamos.com",
+    "synthesis_attempted_at": "2026-12-05T18:00:49.979823+00:00",
+    "synthesis_outcome": "success"
   }
 ]
