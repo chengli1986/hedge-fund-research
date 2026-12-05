@@ -21,5 +21,12 @@ jobs:
       # skipped on every run; conftest now fails them when CI is set.
       - name: Install Chromium for the browser tests
         run: python -m playwright install --with-deps chromium
+      # The vendored livepub release (tests/vendor/livepub-*) resolves the
+      # production roots from the account "ubuntu" even in test mode, to
+      # refuse test roots that overlap them. GitHub runners have no such
+      # account (getpwnam KeyError -> every live-pages test refused). Create
+      # it; the vendored copy must stay byte-identical to the release.
+      - name: Create the production account name livepub resolves
+        run: id ubuntu || sudo useradd --create-home ubuntu
       - name: Run tests
         run: pytest tests/ -v
