@@ -15212,6 +15212,74 @@
       "newest_article_date": "2026-10-13"
     }
   ],
-  "active_trials": [],
-  "last_summary_sent_date": "2026-12-05"
+  "active_trials": [
+    {
+      "id": "calamos-investments",
+      "name": "Calamos Investments",
+      "research_url": "https://www.calamos.com/insights/",
+      "homepage_url": "https://www.calamos.com",
+      "fit_score": 0.94,
+      "quality": "MEDIUM",
+      "topics": "multi-asset, convertibles, equity, fixed income",
+      "start_date": "2026-12-06",
+      "end_date": null,
+      "daily_checks": {
+        "2026-12-06": {
+          "accessible": true,
+          "article_count": 5,
+          "date_count": 5,
+          "newest_date": "2026-10-01",
+          "article_urls": [
+            "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+            "https://www.calamos.com/globalassets/media/documents/product-literature/commentary/case-for-strategic-convertible-allocations.pdf",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-april-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-january-2026/"
+          ],
+          "error": null,
+          "fetcher_used": true
+        }
+      },
+      "auto_decided": false,
+      "outcome": null,
+      "quality_samples": [
+        {
+          "sampled": 3,
+          "articles": [
+            {
+              "url": "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+              "relevance": 0.85,
+              "depth": 0.65,
+              "extractable": 0.7,
+              "overall": 0.74,
+              "notes": "Calamos CEO quarterly outlook on macro conditions (oil, inflation, Fed rates, tech selloff) with asset allocation guidance; truncated mid-sentence."
+            },
+            {
+              "url": "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+              "relevance": 0.8,
+              "depth": 0.6,
+              "extractable": 0.65,
+              "overall": 0.69,
+              "notes": "July 2026 investment outlook highlighting convertible issuance ($137B H1), equity leadership rotation, and risk factors; truncated at end."
+            },
+            {
+              "url": "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-april-2026/",
+              "relevance": 0.85,
+              "depth": 0.7,
+              "extractable": 0.65,
+              "overall": 0.75,
+              "notes": "Q1 2026 market commentary with five investment lessons from 1970s parallels (geopolitics, inflation, tech disruption); truncated mid-paragraph."
+            }
+          ],
+          "avg_score": 0.727,
+          "error": null,
+          "js_only_count": 1,
+          "js_only_checked": 1,
+          "day": 1,
+          "date": "2026-12-06"
+        }
+      ]
+    }
+  ],
+  "last_summary_sent_date": "2026-12-06"
 }
