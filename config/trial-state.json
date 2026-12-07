@@ -15238,6 +15238,21 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-07": {
+          "accessible": true,
+          "article_count": 5,
+          "date_count": 5,
+          "newest_date": "2026-10-01",
+          "article_urls": [
+            "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+            "https://www.calamos.com/globalassets/media/documents/product-literature/commentary/case-for-strategic-convertible-allocations.pdf",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-april-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-january-2026/"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -15277,9 +15292,28 @@
           "js_only_checked": 1,
           "day": 1,
           "date": "2026-12-06"
+        },
+        {
+          "sampled": 1,
+          "articles": [
+            {
+              "url": "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-january-2026/",
+              "relevance": 0.75,
+              "depth": 0.55,
+              "extractable": 0.65,
+              "overall": 0.65,
+              "notes": "Asset manager outlook piece discussing 2026 macro conditions, market performance review, and alternative investment opportunities; marketing-oriented but contains some substantive market commentary."
+            }
+          ],
+          "avg_score": 0.65,
+          "error": null,
+          "js_only_count": 1,
+          "js_only_checked": 1,
+          "day": 2,
+          "date": "2026-12-07"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-06"
+  "last_summary_sent_date": "2026-12-07"
 }
