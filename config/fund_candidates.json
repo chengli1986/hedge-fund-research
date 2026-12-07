@@ -1605,12 +1605,12 @@
       "multi_asset"
     ],
     "discovery_method": "discover_fund_sites",
-    "notes": "WebFetch gets only a JS shell (10-29); trial OK",
+    "notes": "WebFetch empty; stored texts: PM market commentary",
     "no_publish_dates": true,
     "official_domain": "www.capitalgroup.com",
     "research_links": [],
     "last_discovered_at": "2026-04-23T09:00:12.674329+08:00",
-    "last_deep_analyzed_at": "2026-10-29T01:05:00Z",
+    "last_deep_analyzed_at": "2026-12-07T01:04:07Z",
     "quality": "MEDIUM",
     "quality_score": 0.5,
     "topics": "macro, geopolitics, advisor practice (mixed)",
@@ -1742,14 +1742,14 @@
       "fixed_income",
       "emerging_markets"
     ],
-    "notes": "WebFetch empty (JS SPA, recheck 10-14); trial OK",
+    "notes": "WebFetch empty; 2 stored texts show solid analysis",
     "official_domain": "www.franklintempletonglobal.com",
     "research_links": [],
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-05-07T09:00:18.005906+08:00",
-    "last_deep_analyzed_at": "2026-10-14T01:00:42Z",
+    "last_deep_analyzed_at": "2026-12-07T01:04:07Z",
     "quality": "MEDIUM",
-    "quality_score": 0.62,
+    "quality_score": 0.65,
     "topics": "equity, fixed income, macro, emerging markets, multi-asset",
     "status_since": "2026-07-28T09:02:18.818419+08:00",
     "requires_playwright": true,
@@ -4634,11 +4634,11 @@
     ],
     "added_at": "2026-10-19",
     "status_since": "2026-10-20T09:00:44.993753+08:00",
-    "last_deep_analyzed_at": "2026-10-20T01:00:37Z",
+    "last_deep_analyzed_at": "2026-12-07T01:04:07Z",
     "quality": "LOW",
     "quality_score": 0.15,
     "topics": "press releases, NAV, fact sheets",
-    "notes": "No research section; only press releases/NAV"
+    "notes": "IR page: NAV, buyback notices, quarterly PDF"
   },
   {
     "id": "oak-ridge-investments",
@@ -4655,11 +4655,11 @@
     "last_discovered_at": "2026-10-23T09:00:02.510702+08:00",
     "added_at": "2026-10-21",
     "status_since": "2026-10-23T09:00:59.208865+08:00",
-    "last_deep_analyzed_at": "2026-10-23T01:00:51+00:00",
+    "last_deep_analyzed_at": "2026-12-07T01:04:07Z",
     "quality": "LOW",
     "quality_score": 0.4,
     "topics": "equity, quarterly commentary",
-    "notes": "Quarterly PDF-only letters; thin landing pages"
+    "notes": "Quarterly commentary, rare white papers; teasers"
   },
   {
     "id": "bnp-paribas-am",
@@ -6286,5 +6286,16 @@
     "expected_hostname": "calamos.com",
     "synthesis_attempted_at": "2026-12-05T18:00:49.979823+00:00",
     "synthesis_outcome": "success"
+  },
+  {
+    "id": "gabelli-funds",
+    "name": "Gabelli Funds",
+    "homepage_url": "https://gabelli.com",
+    "source": "manual",
+    "status": "seed",
+    "strategy_tags": [
+      "event_driven",
+      "equity"
+    ]
   }
 ]
