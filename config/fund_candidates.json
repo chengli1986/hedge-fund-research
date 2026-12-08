@@ -1371,11 +1371,11 @@
     "is_publicly_accessible": null,
     "has_article_index": null,
     "fit_score": null,
-    "notes": "EC2 fetch still 403 (rechecked 10-29); rejected stands",
+    "notes": "WebFetch 403 again 12-08; rejected stands",
     "research_links": [],
     "screening_signals": {},
     "screening_reason": null,
-    "last_deep_analyzed_at": "2026-10-29T01:05:00Z",
+    "last_deep_analyzed_at": "2026-12-08T01:04:48Z",
     "quality": "HIGH",
     "topics": "macro, equity, fixed income, multi-asset, emerging markets",
     "strategy_tags": [
@@ -1769,12 +1769,12 @@
       "multi_asset"
     ],
     "official_domain": "www.ares.com",
-    "notes": "Landing is nav only; thesis pages short, few data",
+    "notes": "WebFetch: listing empty, no article sampled 12-08",
     "topics": "private credit, private equity, alternatives, insurance",
     "research_links": [],
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-05-01T01:03:53Z",
-    "last_deep_analyzed_at": "2026-10-29T01:05:00Z",
+    "last_deep_analyzed_at": "2026-12-08T01:04:48Z",
     "quality": "MEDIUM",
     "quality_score": 0.6,
     "fit_score": 0.88,
@@ -4036,11 +4036,11 @@
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-09-10T09:00:17.316491+08:00",
     "status_since": "2026-09-10T09:05:21.640854+08:00",
-    "last_deep_analyzed_at": "2026-10-29T01:05:00Z",
-    "quality": "LOW",
-    "quality_score": 0.25,
-    "topics": "private credit, hedge funds, macro (unreachable)",
-    "notes": "Blog index has no dated list; letters need sign-up",
+    "last_deep_analyzed_at": "2026-12-08T01:04:48Z",
+    "quality": "MEDIUM",
+    "quality_score": 0.5,
+    "topics": "credit, hedge funds, liquid alts, macro",
+    "notes": "RSS ok; credit notes w/ data, latest research 08-18",
     "added_at": "2026-09-09"
   },
   {
@@ -6292,12 +6292,115 @@
     "name": "Gabelli Funds",
     "homepage_url": "https://gabelli.com",
     "source": "manual",
-    "status": "seed",
+    "status": "visitable",
     "strategy_tags": [
-      "event_driven",
-      "equity"
+      "equity",
+      "event_driven"
     ],
     "added_at": "2026-12-07",
-    "status_since": "2026-12-07T09:04:20.608691+08:00"
+    "status_since": "2026-12-08T09:03:04.410989+08:00",
+    "research_url": "https://gabelli.com/insights/gabelli-media/press-releases/",
+    "rss_url": "https://gabelli.com/feed/",
+    "official_domain": "gabelli.com",
+    "research_links": [
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/press-releases/",
+        "label": "Press Releases",
+        "path": "insights/gabelli-media/press-releases"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-research/",
+        "label": "Gabelli Research",
+        "path": "insights/gabelli-research"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-research/gabelli-white-papers/",
+        "label": "Gabelli White Papers",
+        "path": "insights/gabelli-research/gabelli-white-papers"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-research/market-outlook/",
+        "label": "Market Outlook",
+        "path": "insights/gabelli-research/market-outlook"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-research/quarterly-commentary/",
+        "label": "Quarterly Commentary",
+        "path": "insights/gabelli-research/quarterly-commentary"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-research/additional-insights/",
+        "label": "Additional Insights",
+        "path": "insights/gabelli-research/additional-insights"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/",
+        "label": "Gabelli Media",
+        "path": "insights/gabelli-media"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/tv-appearances/",
+        "label": "TV Appearances",
+        "path": "insights/gabelli-media/tv-appearances"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/gabelli-tv/",
+        "label": "Gabelli TV",
+        "path": "insights/gabelli-media/gabelli-tv"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/gabelli-shorts/",
+        "label": "Gabelli Shorts",
+        "path": "insights/gabelli-media/gabelli-shorts"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/podcasts/",
+        "label": "Podcasts",
+        "path": "insights/gabelli-media/podcasts"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-media/gabelli-in-the-news/",
+        "label": "Gabelli in the News",
+        "path": "insights/gabelli-media/gabelli-in-the-news"
+      },
+      {
+        "url": "https://gabelli.com/insights/gabelli-events/",
+        "label": "Gabelli Events",
+        "path": "insights/gabelli-events"
+      },
+      {
+        "url": "https://gabelli.com/research/a-guide-to-investing-in-artificial-intelligence/",
+        "label": "READ NOW",
+        "path": "research/a-guide-to-investing-in-artificial-intelligence"
+      },
+      {
+        "url": "https://gabelli.com/insights/",
+        "label": "Insights",
+        "path": "insights"
+      }
+    ],
+    "discovery_method": "discover_fund_sites",
+    "last_discovered_at": "2026-12-08T09:03:01.810032+08:00",
+    "is_publicly_accessible": true,
+    "has_article_index": true,
+    "last_screened_at": "2026-12-08T09:03:02.233187+08:00",
+    "screening_signals": {
+      "status_code": 200,
+      "has_password_input": false,
+      "login_marker_count": 1,
+      "article_tags": 0,
+      "time_tags": 0,
+      "date_patterns": 20,
+      "h2_tags": 3,
+      "article_signals": 1
+    },
+    "screening_reason": "Research index detected",
+    "fit_score": 0.91,
+    "last_validated_at": "2026-12-08T09:03:04.410970+08:00",
+    "quality": "MEDIUM",
+    "quality_score": 0.68,
+    "topics": "US equities, single-stock research, event-driven",
+    "notes": "Data-rich white papers 12-07; URL is press releases",
+    "last_deep_analyzed_at": "2026-12-08T01:04:48Z"
   }
 ]
