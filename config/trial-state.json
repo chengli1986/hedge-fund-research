@@ -15253,6 +15253,21 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-08": {
+          "accessible": true,
+          "article_count": 5,
+          "date_count": 5,
+          "newest_date": "2026-10-01",
+          "article_urls": [
+            "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+            "https://www.calamos.com/globalassets/media/documents/product-literature/commentary/case-for-strategic-convertible-allocations.pdf",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-april-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-january-2026/"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -15311,9 +15326,65 @@
           "js_only_checked": 1,
           "day": 2,
           "date": "2026-12-07"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 1,
+          "js_only_checked": 1,
+          "day": 3,
+          "date": "2026-12-08"
+        }
+      ]
+    },
+    {
+      "id": "gabelli-funds",
+      "name": "Gabelli Funds",
+      "research_url": "https://gabelli.com/insights/gabelli-media/press-releases/",
+      "homepage_url": "https://gabelli.com",
+      "fit_score": 0.91,
+      "quality": "MEDIUM",
+      "topics": "US equities, single-stock research, event-driven",
+      "start_date": "2026-12-08",
+      "end_date": null,
+      "daily_checks": {
+        "2026-12-08": {
+          "accessible": true,
+          "article_count": 20,
+          "date_count": 20,
+          "newest_date": "2026-11-11",
+          "article_urls": [
+            "https://gabelli.com/wp-content/uploads/2026/11/12-26-div_GDL.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/Jan-Mar-2027-Div_GUT.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/Jan-Mar-2027-div-GGT.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/Jan-Mar-2027-Div-GLU.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/12-26-div-GGZ.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/Jan-Mar-2027-div-GDV.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/12-26-div_GCV.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/Jan-Mar-2027-Div-GNT.pdf",
+            "https://gabelli.com/wp-content/uploads/2026/11/Jan-Mar-2027-Div-GGN.pdf"
+          ],
+          "error": null,
+          "fetcher_used": false
+        }
+      },
+      "auto_decided": false,
+      "outcome": null,
+      "quality_samples": [
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 4,
+          "js_only_checked": 9,
+          "day": 1,
+          "date": "2026-12-08"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-07"
+  "last_summary_sent_date": "2026-12-08"
 }
