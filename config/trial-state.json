@@ -15268,6 +15268,21 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-09": {
+          "accessible": true,
+          "article_count": 5,
+          "date_count": 5,
+          "newest_date": "2026-10-01",
+          "article_urls": [
+            "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+            "https://www.calamos.com/globalassets/media/documents/product-literature/commentary/case-for-strategic-convertible-allocations.pdf",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-april-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-january-2026/"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -15336,6 +15351,16 @@
           "js_only_checked": 1,
           "day": 3,
           "date": "2026-12-08"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 1,
+          "js_only_checked": 1,
+          "day": 4,
+          "date": "2026-12-09"
         }
       ]
     },
@@ -15368,6 +15393,14 @@
           ],
           "error": null,
           "fetcher_used": false
+        },
+        "2026-12-09": {
+          "accessible": false,
+          "article_count": 0,
+          "date_count": 0,
+          "article_urls": [],
+          "error": "HTTP 403",
+          "fetcher_used": false
         }
       },
       "auto_decided": false,
@@ -15382,9 +15415,17 @@
           "js_only_checked": 9,
           "day": 1,
           "date": "2026-12-08"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No article links found on index page",
+          "day": 2,
+          "date": "2026-12-09"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-08"
+  "last_summary_sent_date": "2026-12-09"
 }
