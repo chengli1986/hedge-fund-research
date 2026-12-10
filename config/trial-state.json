@@ -15283,6 +15283,21 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-10": {
+          "accessible": true,
+          "article_count": 5,
+          "date_count": 5,
+          "newest_date": "2026-10-01",
+          "article_urls": [
+            "https://www.calamos.com/blogs/voices/welcome-to-the-calamos-outlooks-october-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-july-2026/",
+            "https://www.calamos.com/globalassets/media/documents/product-literature/commentary/case-for-strategic-convertible-allocations.pdf",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-april-2026/",
+            "https://www.calamos.com/blogs/voices/calamos-investment-team-outlooks-january-2026/"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -15361,6 +15376,16 @@
           "js_only_checked": 1,
           "day": 4,
           "date": "2026-12-09"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 1,
+          "js_only_checked": 1,
+          "day": 5,
+          "date": "2026-12-10"
         }
       ]
     },
@@ -15401,6 +15426,14 @@
           "article_urls": [],
           "error": "HTTP 403",
           "fetcher_used": false
+        },
+        "2026-12-10": {
+          "accessible": false,
+          "article_count": 0,
+          "date_count": 0,
+          "article_urls": [],
+          "error": "HTTP 403",
+          "fetcher_used": false
         }
       },
       "auto_decided": false,
@@ -15423,9 +15456,63 @@
           "error": "No article links found on index page",
           "day": 2,
           "date": "2026-12-09"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No article links found on index page",
+          "day": 3,
+          "date": "2026-12-10"
+        }
+      ]
+    },
+    {
+      "id": "alphasimplex",
+      "name": "AlphaSimplex Group",
+      "research_url": "https://www.alphasimplex.com/insights",
+      "homepage_url": "https://www.alphasimplex.com/",
+      "fit_score": 0.775,
+      "quality": "MEDIUM",
+      "topics": "managed futures, trend following, macro, quant",
+      "start_date": "2026-12-10",
+      "end_date": null,
+      "daily_checks": {
+        "2026-12-10": {
+          "accessible": true,
+          "article_count": 9,
+          "date_count": 0,
+          "newest_date": null,
+          "article_urls": [
+            "https://www.alphasimplex.com/articles/navigating-geopolitical-risk-evidence-from-markets-and-managed-futures",
+            "https://www.alphasimplex.com/articles/assessing-alpha-in-macro-strategies",
+            "https://www.alphasimplex.com/articles/themes-of-2025",
+            "https://www.alphasimplex.com/articles/market-cycles-and-managed-futures-drawdowns",
+            "https://www.alphasimplex.com/articles/the-patience-premium-staying-the-course-in-managed-futures-after-drawdowns",
+            "https://www.alphasimplex.com/articles/trade-war-crisis-or-correction-managed-futures-and-crisis-alpha-in-2025",
+            "https://www.alphasimplex.com/articles/tracking-trend-a-closer-look-at-managed-futures-index-replication",
+            "https://www.alphasimplex.com/articles/themes-of-2024",
+            "https://www.alphasimplex.com/articles/trend-following-in-a-defensive-rotation-reflections-on-past-crisis-periods"
+          ],
+          "error": null,
+          "fetcher_used": false
+        }
+      },
+      "auto_decided": false,
+      "outcome": null,
+      "quality_samples": [
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 9,
+          "js_only_checked": 9,
+          "day": 1,
+          "date": "2026-12-10"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-09"
+  "last_summary_sent_date": "2026-12-10"
 }
