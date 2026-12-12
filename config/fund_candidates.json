@@ -5916,11 +5916,36 @@
         "problems": [
           "HTTPError: 403 Client Error: Forbidden for url: https://www.ubs.com/bin/ubs/caas/v2/searchContentAbstracts?language=en"
         ]
+      },
+      {
+        "at": "2026-12-12T18:06:10+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "playwright",
+          "card": "a[href*=\"/the-red-thread/trt-\"]",
+          "link": "self",
+          "path_prefix": "/global/en/assetmanagement/insights/investment-outlook/the-red-thread/"
+        },
+        "listing_url": "https://www.ubs.com/global/en/assetmanagement/insights/investment-outlook/the-red-thread.html",
+        "ok": false,
+        "rows": 1,
+        "dated": 0,
+        "problems": [
+          "only 1 row(s), need 3"
+        ],
+        "sample": [
+          {
+            "title": "on Life Sciences beyond borders",
+            "url": "https://www.ubs.com/global/en/assetmanagement/insights/investment-outlook/the-red-thread/trt-end-year-2026.html",
+            "date": null
+          }
+        ]
       }
     ],
-    "synthesis_attempted_at": "2026-12-05T18:01:42.334026+00:00",
+    "synthesis_attempted_at": "2026-12-12T18:06:32.241229+00:00",
     "synthesis_outcome": "failed",
-    "synthesis_failure_reason": "2026-12-05: tried the CaaS listing API that was untried last time. Inside a Playwright session on /global/en/assetmanagement/insights.html the page's own POSTs to /bin/ubs/caas/v2/searchContentAbstracts show the AM-only query (includePaths /content/sites/global/en/assetmanagement, ~30 asset-management:* tags incl. red-thread, macro-monthly, hedge-funds) returns totalHits=11, newest as_displayDate 2026-02-12 ('Rebuilding diversification'); every newer card comes from separate queries over wealthmanagement/Paul Donovan (1352 hits), investment-bank (49) and ch/services/guide (337) reposts. A hand-built POST with tagSelectionLogic '()' got 401. Outside a browser the same endpoint answers 403 (curl and try_template api_json attempt), so no template can reach it. Earlier (2026-11-28): Akamai 403 on every ubs.com URL via requests; hub card_list with AM path_prefix returned 1 row. Net: no source of fresh UBS AM-authored articles (none since 2026-02-12)."
+    "synthesis_failure_reason": "2026-12-12 (Playwright; requests/robots.txt/sitemap.xml all Akamai 403 even inside the browser context): investment-outlook.html AM-only list still shows 11 articles, newest 12 Feb 2026, HFS Bulletin last 21 Aug 2024; market-updates.html 'Latest editions' renders no article links. NEW vs 12-05: The Red Thread end-year 2026 edition (/insights/investment-outlook/the-red-thread/trt-end-year-2026.html) links 7 AM articles under .../trt-end-year-2026/articles/ (ai-diffusion, webs-of-ai-debt, ...); article pages carry no datePublished/visible date, only dateModified 2026-09-29, and the edition hub has no card dates. The stable entry page the-red-thread.html links only the current edition (card_list template: 1 row). An edition-pinned template would break at the next edition (roughly semi-annual), so not used; a fetcher would need edition discovery + per-article page loads for dates (dateModified only) — not written within the 20-min session."
   },
   {
     "id": "eagle-capital",
