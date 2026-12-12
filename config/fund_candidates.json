@@ -6141,7 +6141,7 @@
     "name": "VanEck",
     "homepage_url": "https://www.vaneck.com",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "visitable",
     "strategy_tags": [
       "real_assets",
       "emerging_markets",
@@ -6166,7 +6166,7 @@
         "path": "us/en/insights/thought-leaders/ola-el-shawarby"
       }
     ],
-    "status_since": "2026-12-01T09:03:13.922973+08:00",
+    "status_since": "2026-12-13T02:03:45.392453+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-11-30T09:04:05.523248+08:00",
     "added_at": "2026-11-30",
@@ -6187,7 +6187,42 @@
     "fit_score": 0.9,
     "last_validated_at": "2026-12-01T09:03:13.922944+08:00",
     "last_deep_analyzed_at": "2026-12-01T01:04:13Z",
-    "notes": "Unverified: insights page redirect loop on fetch"
+    "notes": "Unverified: insights page redirect loop on fetch",
+    "template_attempts": [
+      {
+        "at": "2026-12-12T18:00:56+00:00",
+        "type": "rss_feed",
+        "spec": {
+          "type": "rss_feed",
+          "feed": "https://www.vaneck.com/us/en/blogs/rss/"
+        },
+        "listing_url": "https://www.vaneck.com/us/en/blogs/rss/",
+        "ok": false,
+        "rows": 0,
+        "problems": [
+          "ValueError: listing_template feed 'https://www.vaneck.com/us/en/blogs/rss/' is not one of ('rss_url', 'url'); it names the config key holding the feed URL, not the URL itself"
+        ]
+      },
+      {
+        "at": "2026-12-12T18:01:00+00:00",
+        "type": "rss_feed",
+        "spec": {
+          "type": "rss_feed",
+          "feed": "url"
+        },
+        "listing_url": "https://www.vaneck.com/us/en/blogs/rss/",
+        "ok": false,
+        "rows": 0,
+        "dated": 0,
+        "problems": [
+          "only 0 row(s), need 3"
+        ],
+        "sample": []
+      }
+    ],
+    "synthesis_attempted_at": "2026-12-12T18:03:45.388578+00:00",
+    "synthesis_outcome": "success",
+    "synthesis_template_skip_reason": "2026-12-12: /us/en/insights/ and /us/en/blogs/ cards (div.grid-card, Playwright-rendered) carry no date at all (grid-card__date-time empty or absent on all 13 cards); the only dated listing is /us/en/blogs/rss/, an RSS 1.0/RDF feed whose items are in the purl.org/rss/1.0 namespace with dc:date 'MM/DD/YYYY HH:MM:SS' — try_template rss_feed returned 0 rows (parser reads only un-namespaced RSS 2.0 <item>/<pubDate>)."
   },
   {
     "id": "calamos-investments",

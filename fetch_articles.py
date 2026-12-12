@@ -3661,6 +3661,47 @@ def fetch_eagle_capital(source: dict) -> list[dict]:
     return articles[:source.get("max_articles", 10)]
 
 
+_VANECK_FEED_PATH = "/us/en/blogs/rss/"
+_VANECK_NS = {"rss": "http://purl.org/rss/1.0/", "dc": "http://purl.org/dc/elements/1.1/"}
+
+
+def fetch_vaneck(source: dict) -> list[dict]:
+    """Fetch VanEck blog posts from its RSS 1.0 (RDF) feed.
+
+    The /us/en/insights/ and /us/en/blogs/ listings (``div.grid-card``) carry
+    no dates, so the dated source is ``/us/en/blogs/rss/``: RSS 1.0 with
+    namespaced ``<item>`` elements (the ``rss_feed`` template only reads RSS
+    2.0 and returns 0 rows) and ``dc:date`` as ``MM/DD/YYYY HH:MM:SS``.  The
+    feed is ~15 MB (1,000 items with full ``content:encoded``), newest first.
+    Some titles end in a stray ``>`` ("... by Region>"), which is stripped.
+    """
+    feed_url = source.get("rss_url") or _site_base(source["url"]) + _VANECK_FEED_PATH
+    expected_host = source.get("expected_hostname") or urlparse(source["url"]).hostname
+    resp = requests.get(feed_url, headers=HEADERS, timeout=60)
+    resp.raise_for_status()
+    root = ET.fromstring(resp.content)
+
+    articles = []
+    seen = set()
+    for item in root.findall("rss:item", _VANECK_NS):
+        title = html.unescape(item.findtext("rss:title", "", _VANECK_NS) or "")
+        title = re.sub(r"\s+", " ", title).strip().rstrip(">").strip()
+        url = (item.findtext("rss:link", "", _VANECK_NS) or "").strip()
+        if not title or not url or url in seen:
+            continue
+        if not _validate_hostname(url, expected_host):
+            continue
+        if "/blogs/" not in urlparse(url).path:
+            continue
+        date_raw = (item.findtext("dc:date", "", _VANECK_NS) or "").strip()
+        date = parse_date(date_raw.split(" ", 1)[0]) if date_raw else None
+        seen.add(url)
+        articles.append({"title": title, "url": url, "date": date, "date_raw": date_raw})
+
+    articles.sort(key=lambda a: a["date"] or "", reverse=True)
+    return articles[:source.get("max_articles", 10)]
+
+
 # FETCHER_SYNTHESIS_INSERTION_POINT — auto-generated fetchers inserted above this line
 
 
@@ -4039,6 +4080,7 @@ FETCHERS = {
     "franklin-templeton": fetch_franklin_templeton,
     "blue-owl-capital": fetch_blue_owl_capital,
     "loomis-sayles": fetch_loomis_sayles,
+    "vaneck": fetch_vaneck,
 }
 
 
