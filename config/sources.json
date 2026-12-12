@@ -1479,6 +1479,27 @@
         "date": "span.date"
       },
       "listing_template_active": true
+    },
+    {
+      "id": "calamos-investments",
+      "strategy_tags": ["multi_asset", "fixed_income", "equity"],
+      "name": "Calamos Investments",
+      "short_name": "Calamos",
+      "url": "https://www.calamos.com/insights/",
+      "method": "ssr",
+      "frequency": "quarterly",
+      "description": "Naperville, Illinois-based asset manager (~$51B AUM as of 30 November 2026, including ~$26B in liquid alternatives), founded in 1977 by John P. Calamos Sr. and taken private again in 2017. Pioneer in convertible securities; runs convertible, liquid-alternative (market neutral income), multi-asset, equity and fixed income strategies, plus structured-protection ETFs.",
+      "notable_authors": [],
+      "expected_hostname": "calamos.com",
+      "listing_template": {
+        "type": "card_list",
+        "fetch": "requests",
+        "card": "div.media-body",
+        "link": "a",
+        "date": "p.literature-date",
+        "sort": "date_desc"
+      },
+      "listing_template_active": true
     }
   ]
 }

@@ -42,7 +42,7 @@ Shapes with no template type today: `sitemap_plus_page` (2),
 `attestation` (2), `card_list_paginated` (1). Each is one source short of
 being worth building.
 
-## TEMPLATE — card_list (20)
+## TEMPLATE — card_list (21)
 
 | source | note |
 | --- | --- |
@@ -66,6 +66,7 @@ being worth building.
 | polen-capital | SSR HubSpot /insights grid of `a.ih-featured__card` / `a.ih-card` links (the card is the link), `h2, h3` title, "Month YYYY · N min read" meta: `date_separator=·` + `date_part=before`; `path_prefix=/insights/`. Quarterly commentaries are dated "Q3 2026" (no day, `date` stays empty). Webinar pages hold only a subscribe box and the extractor refuses them (title-only). Template-only (auto-promoted 2026-11-24, no hand-written function) |
 | partners-capital | SSR WordPress /insights/ grid of `a.insight-card` links (the card is the link), `.insight-card__title` + `.insight-card__date`; `path_prefix=/insights/`, `sort=date_desc`. "Inflections" notes carry the body on the page; reports carry a short lead plus a /wp-content/uploads/ PDF that the extractor reads when it opens with the title. Template-only (auto-promoted 2026-11-30, no hand-written function) |
 | sculptor-capital | SSR /news/insights grid of `div.news-card` cards, `a.title` link + `span.date` (MM/DD/YYYY on the card), one card per piece, already newest-first. Written pieces (In Our View / What We See / Q&A) carry the body in `div.text-lg`; the short strategy videos hold a ~450-char blurb and are refused by the extractor (title-only), so `content_probe_top_n: 6` (the top 5 are videos). Template-only (auto-promoted 2026-12-04, no hand-written function) |
+| calamos-investments | SSR /insights page of `div.media-body` cards, one `a` link + `p.literature-date` per piece, `sort=date_desc`; about five items (quarterly team outlooks plus the odd PDF paper). Blog posts carry the body in `div.wysiwyg-content` (fund disclosures `div.disclosures` dropped); PDF items go through the shared PDF-URL path. Template-only (auto-promoted 2026-12-12, no hand-written function) |
 
 ## TEMPLATE — rss_feed (12)
 

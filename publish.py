@@ -100,6 +100,7 @@ BADGE_COLORS: dict[str, str] = {
     "partners-capital": "#8800c8",          # Partners violet (grid search with all 57 existing, contrast 4.5-9: min RGB dist 55.0 — 55.0 to Hamilton Lane, 55.3 to Loomis, 57.8 to Fiera; WCAG AA 7.3:1 on white)
     "gcm-grosvenor": "#a00078",             # GCM Grosvenor raspberry (grid search with all 58 existing, contrast 4.5-9: min RGB dist 50.7 — 50.7 to Research Affiliates, 51.9 to Natixis, 53.1 to Loomis; WCAG AA 7.6:1 on white)
     "sculptor-capital": "#0000f8",          # Sculptor electric blue (grid search with all 59 existing, contrast 4.5-9: min RGB dist 49.3 — 49.3 to Crescat, 67.9 to RBC BlueBay, 82.9 to MSCI; WCAG AA 8.9:1 on white)
+    "calamos-investments": "#e80048",       # Calamos crimson (grid search with all 60 existing, contrast 4.5-9: min RGB dist 48.8 — 48.8 to #c2185b Research Affiliates, 54.3 to #e01818, 80.4 to #e00098 CFM; WCAG AA 4.64:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -533,6 +534,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "纽约另类资产管理机构，1994 年由 Daniel Och 以 Och-Ziff 之名创立，2019 年更名 Sculptor，2023 年 11 月被 Rithm Capital 收购；管理规模约 $38B（2025 年底）。业务涵盖多策略对冲基金、机会型信贷与资产支持融资（ABF）、CLO、可转债与并购套利以及房地产。",
         "notable_en": "One of the original large multi-strategy hedge funds (Och-Ziff, NYSE-listed 2007); its insights are long-form PM Q&As such as \"In Our View: Convertible Arbitrage Market Dynamics\" and \"What We See\" credit pieces on asset-based finance.",
         "notable_zh": "最早一批大型多策略对冲基金之一（Och-Ziff，2007 年在纽交所上市）；研究以投资主管长篇问答为主，如「In Our View」可转债套利系列与「What We See」资产支持融资/信贷专题。",
+    },
+    "calamos-investments": {
+        "founded": "1977", "aum": "~$51B", "hq": "Naperville, Illinois",
+        "type_en": "Asset Manager (Convertibles / Liquid Alts)", "type_zh": "资产管理（可转债 / 流动性另类）",
+        "desc_zh": "美国伊利诺伊州内珀维尔的资产管理公司，1977 年由 John P. Calamos Sr. 创立，2017 年再度私有化。可转债投资先驱，管理规模约 ~$51B（其中约 260 亿美元为流动性另类策略），业务覆盖可转债、市场中性收益等流动性另类、多资产、股票与固收，并发行结构化下行保护 ETF。",
+        "notable_en": "Convertible-securities pioneer with ~$26B in liquid alternatives, including its Market Neutral Income strategy. Quarterly Calamos Investment Team Outlooks, introduced by founder John Calamos Sr., gather each strategy team's view.",
+        "notable_zh": "可转债投资先驱，流动性另类策略规模约 260 亿美元，包括市场中性收益策略。每季度发布由创始人 John Calamos Sr. 作序的《Calamos 投资团队展望》，汇集各策略团队观点。",
     },
 }
 

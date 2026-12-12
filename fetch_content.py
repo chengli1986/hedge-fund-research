@@ -3259,6 +3259,43 @@ def _fetch_content_sculptor_capital(article: dict) -> Optional[tuple[Path, str]]
     return (content_path, "ok")
 
 
+def _fetch_content_calamos_investments(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch Calamos Investments commentary via requests (SSR).
+
+    The listing is calamos.com/insights (a card_list template). Blog posts
+    (/blogs/voices/...) carry the body in ``div.wysiwyg-content``; the fund
+    disclosures sit inside it as ``div.disclosures`` (~7k chars of legal text,
+    measured 2026-12-12) and are dropped. The quarterly team outlooks read
+    4.4-5.2k chars. PDF entries on the listing go through the shared
+    PDF-URL path, not this function.
+    """
+    url = article["url"]
+    log.info("  Calamos: fetching article page %s", url)
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        log.error("  Calamos: fetch failed: %s", e)
+        return None
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    body = soup.select_one("div.wysiwyg-content")
+    if body is None:
+        log.warning("  Calamos: no div.wysiwyg-content on page: %s", url)
+        return None
+    for tag in body.select("div.disclosures, script, style, aside, nav, form, button"):
+        tag.decompose()
+    text = _normalize_html(str(body), "p, li, h1, h2, h3, h4")
+    if not _check_min_content_length(text, 500):
+        log.warning("  Calamos: extracted text too short (%d chars)", len(text))
+        return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  Calamos: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3320,6 +3357,7 @@ CONTENT_FETCHERS = {
     "partners-capital": _fetch_content_partners_capital,
     "gcm-grosvenor": _fetch_content_gcm_grosvenor,
     "sculptor-capital": _fetch_content_sculptor_capital,
+    "calamos-investments": _fetch_content_calamos_investments,
 }
 
 
