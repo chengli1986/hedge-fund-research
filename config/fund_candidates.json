@@ -15,7 +15,7 @@
     "is_publicly_accessible": true,
     "has_article_index": false,
     "fit_score": 0.82,
-    "notes": "RECOMMEND: Deep fixed income; EC2-403 persistent",
+    "notes": "Deep fixed income; no dated list in fetch",
     "research_links": [
       {
         "url": "https://www.pimco.com/us/en/insights#sort=%40publishz32xdate%20descending&f:category=[70341f6de3a142ee89144df0ec44e3b8,8d35ad276c6c4c5caf4d9fed37c5f51d,1a3217a178b04eb18c1e4532665b184c,56ebfd2935044d1eb39b7e661d2d03fb,22ea0773e8f147e38e15655207e73e21,bdd17ed0ae9d4ddd96e9e60e51c47782,78449f5b2f5e4b6ebd2d6e90b7a9f889,9cfdb8bfe49a451a851cf9957c57cd32,eef114e6a525445a81d179b8adb018c7]",
@@ -59,16 +59,15 @@
       "article_signals": 0
     },
     "screening_reason": "Login/paywall detected",
-    "last_deep_analyzed_at": "2026-11-05T01:04:16Z",
+    "last_deep_analyzed_at": "2026-12-13T01:04:17Z",
     "quality": "HIGH",
-    "topics": "fixed income, macro, credit, global economy",
+    "topics": "economic commentary, outlooks, fixed income",
     "strategy_tags": [
       "fixed_income",
-      "macro",
-      "multi_asset"
+      "macro"
     ],
     "source": "manual",
-    "quality_score": 0.8,
+    "quality_score": 0.85,
     "status_since": "2026-04-19T09:01:01.176798+08:00",
     "added_at": "2026-04-04"
   },
@@ -907,7 +906,7 @@
     "rss_url": null,
     "official_domain": "www.syzygyassetmanagement.com",
     "discovery_method": "discover_fund_sites",
-    "notes": "Landing active to Nov'26; sampled article teaser+PDF",
+    "notes": "Dated index to Nov'26; teaser+PDF articles",
     "research_links": [
       {
         "url": "https://www.researchaffiliates.com/insights/publications",
@@ -1013,14 +1012,14 @@
     "fit_score": 0.94,
     "last_validated_at": "2026-04-19T09:01:48.873166+08:00",
     "quality": "MEDIUM",
-    "quality_score": 0.6,
-    "topics": "quant, factor investing, equity, index research",
-    "last_deep_analyzed_at": "2026-11-04T01:05:00Z",
+    "quality_score": 0.68,
+    "topics": "asset allocation, factor investing, macro, trend, AI",
+    "last_deep_analyzed_at": "2026-12-13T01:04:17Z",
     "strategy_tags": [
       "quant",
-      "equity",
       "multi_asset",
-      "emerging_markets"
+      "macro",
+      "equity"
     ],
     "source": "manual",
     "status_since": "2026-04-19T09:01:48.873166+08:00",
@@ -2040,9 +2039,9 @@
     ],
     "quality": "HIGH",
     "quality_score": 0.78,
-    "topics": "quant, ESG, emerging markets, macro, equity, fixed income",
-    "notes": "RECOMMEND: near-daily EM/credit/climate, data-backed",
-    "last_deep_analyzed_at": "2026-11-04T01:05:00Z",
+    "topics": "EM, sustainable, quant equity, credit, macro",
+    "notes": "RECOMMEND: active to Dec'26; teaser+PDF mix",
+    "last_deep_analyzed_at": "2026-12-13T01:04:17Z",
     "official_domain": "www.robeco.com",
     "discovery_method": "discover_fund_sites",
     "research_links": [
@@ -2510,9 +2509,9 @@
     "has_article_index": true,
     "quality": "MEDIUM",
     "quality_score": 0.68,
-    "topics": "quant, equity, global allocation, ESG, credit, behavioral finance",
-    "notes": "Gated for accredited/institutional; articles fetchable",
-    "last_deep_analyzed_at": "2026-11-05T01:04:16Z",
+    "topics": "quant, equity, credit, ESG, systematic methods",
+    "notes": "Investor attestation wall; index lacks dates",
+    "last_deep_analyzed_at": "2026-12-13T01:04:17Z",
     "inaccessible_reason": null,
     "promotion_notes": "JS-rendered homepage; article URLs directly accessible via WebFetch. Needs Playwright fetcher for full index scraping.",
     "synthesis_attempted_at": "2026-06-03T01:10:11.791298+00:00",
@@ -6562,5 +6561,94 @@
     "topics": "trend following, CTA, diversification, commodities",
     "notes": "Monthly CTA/trend papers; thin teasers, mixed with press",
     "last_deep_analyzed_at": "2026-12-12T01:03:57Z"
+  },
+  {
+    "id": "tcw",
+    "name": "TCW",
+    "homepage_url": "https://www.tcw.com",
+    "source": "manual",
+    "status": "discovered",
+    "strategy_tags": [
+      "fixed_income",
+      "private_credit",
+      "macro"
+    ],
+    "research_url": "https://www.tcw.com/insights?facetName=format&facetValue=Article#results-container",
+    "official_domain": "www.tcw.com",
+    "research_links": [
+      {
+        "url": "https://www.tcw.com/insights?facetName=format&facetValue=Article#results-container",
+        "label": "Articles",
+        "path": "insights"
+      },
+      {
+        "url": "https://www.tcw.com/insights?facetName=format&facetValue=Podcast#results-container",
+        "label": "Podcasts",
+        "path": "insights"
+      },
+      {
+        "url": "https://www.tcw.com/insights?facetName=format&facetValue=Video#results-container",
+        "label": "Videos",
+        "path": "insights"
+      },
+      {
+        "url": "https://www.tcw.com/insights?facetName=format&facetValue=Media#results-container",
+        "label": "Media",
+        "path": "insights"
+      },
+      {
+        "url": "https://www.tcw.com/insights",
+        "label": "View All",
+        "path": "insights"
+      },
+      {
+        "url": "https://www.tcw.com/insights/2026/2026-11-21-abf-watersgetchoppy",
+        "label": "Navigating the U.S. Consumer: The Importance of Structure When Waters Get Choppy",
+        "path": "insights/2026/2026-11-21-abf-watersgetchoppy"
+      },
+      {
+        "url": "https://www.tcw.com/insights/2026/2026-10-30-capital-efficiency",
+        "label": "Capital Efficiency",
+        "path": "insights/2026/2026-10-30-capital-efficiency"
+      },
+      {
+        "url": "https://www.tcw.com/insights/2026/2026-11-18-ai-buildout-webinar",
+        "label": "Where Does the AI Buildout Go From Here?",
+        "path": "insights/2026/2026-11-18-ai-buildout-webinar"
+      },
+      {
+        "url": "https://www.tcw.com/Insights/2026/2026-12-07-AI-VIDEO",
+        "label": "The AI Investment Cycle Is Just Beginning",
+        "path": "Insights/2026/2026-12-07-AI-VIDEO"
+      },
+      {
+        "url": "https://www.tcw.com/Insights/2026/2026-12-03-Falling-AI-Prices-Good-for-Trade",
+        "label": "Why Falling AI Prices  May Be Good for  the AI Trade",
+        "path": "Insights/2026/2026-12-03-Falling-AI-Prices-Good-for-Trade"
+      },
+      {
+        "url": "https://www.tcw.com/Insights/2026/2026-11-21-ABF-WatersGetChoppy",
+        "label": "Navigating the U.S. Consumer: The Importance of Structure When Waters Get Choppy",
+        "path": "Insights/2026/2026-11-21-ABF-WatersGetChoppy"
+      },
+      {
+        "url": "https://www.tcw.com/Insights/2026/2026-11-10-Fifer-AssetTV-VIDEO",
+        "label": "The Next Chapter of AI Investing: Who Benefits as AI Scales?",
+        "path": "Insights/2026/2026-11-10-Fifer-AssetTV-VIDEO"
+      },
+      {
+        "url": "https://www.tcw.com/Insights/2026/2026-11-10-Grancio-WorkEthic-Media",
+        "label": "Jennifer Grancio on Work Ethic",
+        "path": "Insights/2026/2026-11-10-Grancio-WorkEthic-Media"
+      },
+      {
+        "url": "https://www.tcw.com/Insights/2026/2026-11-06-Bloomberg-Intelligence-Podcast-AUDIO",
+        "label": "Liza Crawford and Peter Van Gelderen on Bloomberg Intelligence Podcast",
+        "path": "Insights/2026/2026-11-06-Bloomberg-Intelligence-Podcast-AUDIO"
+      }
+    ],
+    "status_since": "2026-12-13T09:04:18.080711+08:00",
+    "discovery_method": "discover_fund_sites",
+    "last_discovered_at": "2026-12-13T09:04:18.080668+08:00"
   }
 ]
