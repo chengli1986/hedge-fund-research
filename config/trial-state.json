@@ -15504,6 +15504,14 @@
           "article_urls": [],
           "error": "HTTP 403",
           "fetcher_used": false
+        },
+        "2026-12-13": {
+          "accessible": false,
+          "article_count": 0,
+          "date_count": 0,
+          "article_urls": [],
+          "error": "HTTP 403",
+          "fetcher_used": false
         }
       },
       "auto_decided": false,
@@ -15550,6 +15558,14 @@
           "error": "No article links found on index page",
           "day": 5,
           "date": "2026-12-12"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No article links found on index page",
+          "day": 6,
+          "date": "2026-12-13"
         }
       ]
     },
@@ -15620,6 +15636,25 @@
           ],
           "error": null,
           "fetcher_used": false
+        },
+        "2026-12-13": {
+          "accessible": true,
+          "article_count": 9,
+          "date_count": 0,
+          "newest_date": null,
+          "article_urls": [
+            "https://www.alphasimplex.com/articles/navigating-geopolitical-risk-evidence-from-markets-and-managed-futures",
+            "https://www.alphasimplex.com/articles/assessing-alpha-in-macro-strategies",
+            "https://www.alphasimplex.com/articles/themes-of-2025",
+            "https://www.alphasimplex.com/articles/market-cycles-and-managed-futures-drawdowns",
+            "https://www.alphasimplex.com/articles/the-patience-premium-staying-the-course-in-managed-futures-after-drawdowns",
+            "https://www.alphasimplex.com/articles/trade-war-crisis-or-correction-managed-futures-and-crisis-alpha-in-2025",
+            "https://www.alphasimplex.com/articles/tracking-trend-a-closer-look-at-managed-futures-index-replication",
+            "https://www.alphasimplex.com/articles/themes-of-2024",
+            "https://www.alphasimplex.com/articles/trend-following-in-a-defensive-rotation-reflections-on-past-crisis-periods"
+          ],
+          "error": null,
+          "fetcher_used": false
         }
       },
       "auto_decided": false,
@@ -15654,6 +15689,16 @@
           "js_only_checked": 9,
           "day": 3,
           "date": "2026-12-12"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 9,
+          "js_only_checked": 9,
+          "day": 4,
+          "date": "2026-12-13"
         }
       ]
     },
@@ -15669,6 +15714,25 @@
       "end_date": null,
       "daily_checks": {
         "2026-12-12": {
+          "accessible": true,
+          "article_count": 11,
+          "date_count": 0,
+          "newest_date": null,
+          "article_urls": [
+            "https://www.aspectcapital.com/insight/hedgenordic-cta-round-table-2026/",
+            "https://www.aspectcapital.com/insight/rethinking-diversification-in-a-world-where-bonds-may-no-longer-be-enough/",
+            "https://www.aspectcapital.com/insight/principles-of-trend-following-facts-or-fiction/",
+            "https://www.aspectcapital.com/insight/hedgenordic-thinking-outside-the-6040-box-how-active-and-dynamic-commodities-can-complement-bonds/",
+            "https://www.aspectcapital.com/insight/rethinking-diversification-bonds-commodities-and-trend-in-the-current-market-regime/",
+            "https://www.aspectcapital.com/insight/rcm-alternatives-podcast-with-christopher-reeve/",
+            "https://www.aspectcapital.com/insight/trend-following-why/",
+            "https://www.aspectcapital.com/insight/trend-following-how/",
+            "https://www.aspectcapital.com/insight/wealth-management/"
+          ],
+          "error": null,
+          "fetcher_used": false
+        },
+        "2026-12-13": {
           "accessible": true,
           "article_count": 11,
           "date_count": 0,
@@ -15725,9 +15789,44 @@
           "js_only_checked": 0,
           "day": 1,
           "date": "2026-12-12"
+        },
+        {
+          "sampled": 3,
+          "articles": [
+            {
+              "url": "https://www.aspectcapital.com/insight/hedgenordic-thinking-outside-the-6040-box-how-active-and-dynamic-commodities-can-complement-bonds/",
+              "relevance": 0.9,
+              "depth": 0.7,
+              "extractable": 0.6,
+              "overall": 0.76,
+              "notes": "Portfolio strategy analysis on replacing bonds with active commodity trading in response to structural macro shifts; substantive but truncated with 'full article available here' redirect"
+            },
+            {
+              "url": "https://www.aspectcapital.com/insight/rethinking-diversification-bonds-commodities-and-trend-in-the-current-market-regime/",
+              "relevance": 0.9,
+              "depth": 0.8,
+              "extractable": 0.9,
+              "overall": 0.86,
+              "notes": "Macro analysis of structural shifts in globalisation/geopolitics and implications for portfolio resilience via trend-following strategies; complete text with solid reasoning"
+            },
+            {
+              "url": "https://www.aspectcapital.com/insight/rcm-alternatives-podcast-with-christopher-reeve/",
+              "relevance": 0.6,
+              "depth": 0.4,
+              "extractable": 0.5,
+              "overall": 0.5,
+              "notes": "Podcast announcement/summary featuring CIO discussion on trend following and diversification; minimal substantive content, mostly promotional with external links"
+            }
+          ],
+          "avg_score": 0.707,
+          "error": null,
+          "js_only_count": 0,
+          "js_only_checked": 0,
+          "day": 2,
+          "date": "2026-12-13"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-12"
+  "last_summary_sent_date": "2026-12-13"
 }
