@@ -1406,7 +1406,7 @@
     "is_publicly_accessible": true,
     "has_article_index": true,
     "fit_score": 0.88,
-    "notes": "Reclassified inaccessible→rejected 2026-05-10: Vercel WAF returns 429 rate-limit to EC2 IP (HIGH quality content but unreachable). fetcher-synthesis cannot solve (rate-limit is at IP layer, not browser-rendering). Reconsider if EC2 IP changes or fund moves off Vercel. 2026-06-13 re-verify (no proxy infra): EC2 direct = 429 regardless of UA/full browser headers (pure IP-layer, ~0.085s edge reject); jina.ai reader (real-browser stack, non-EC2 datacenter IP) also hit Vercel Security Checkpoint 429; allorigins 522. Block is datacenter-IP reputation, not TLS fingerprint, so curl_cffi/playwright-stealth on EC2 IP expected to fail too. Only a residential rotating proxy could bypass. Content quality stays HIGH (0.82, confirmed via search) - rejection is reachability, not fund quality. 2026-07-08 recheck: WebFetch also hit 429, block persists. 2026-08-11 recheck: WebFetch also hit 429, block persists. 2026-09-11 recheck: WebFetch also hit 429, block persists. 2026-11-07 recheck: WebFetch also hit 429, block persists.",
+    "notes": "Reclassified inaccessible→rejected 2026-05-10: Vercel WAF returns 429 rate-limit to EC2 IP (HIGH quality content but unreachable). fetcher-synthesis cannot solve (rate-limit is at IP layer, not browser-rendering). Reconsider if EC2 IP changes or fund moves off Vercel. 2026-06-13 re-verify (no proxy infra): EC2 direct = 429 regardless of UA/full browser headers (pure IP-layer, ~0.085s edge reject); jina.ai reader (real-browser stack, non-EC2 datacenter IP) also hit Vercel Security Checkpoint 429; allorigins 522. Block is datacenter-IP reputation, not TLS fingerprint, so curl_cffi/playwright-stealth on EC2 IP expected to fail too. Only a residential rotating proxy could bypass. Content quality stays HIGH (0.82, confirmed via search) - rejection is reachability, not fund quality. 2026-07-08 recheck: WebFetch also hit 429, block persists. 2026-08-11 recheck: WebFetch also hit 429, block persists. 2026-09-11 recheck: WebFetch also hit 429, block persists. 2026-11-07 recheck: WebFetch also hit 429, block persists. 2026-12-14 recheck: WebFetch 429, block persists.",
     "research_links": [
       {
         "url": "https://www.nb.com/en/global/insights",
@@ -1430,7 +1430,7 @@
       "article_signals": 0
     },
     "screening_reason": "429 rate-limited; content confirmed via search (CIO Weekly, quarterly AAC outlook)",
-    "last_deep_analyzed_at": "2026-11-07T01:10:00Z",
+    "last_deep_analyzed_at": "2026-12-14T01:04:29Z",
     "quality": "HIGH",
     "topics": "macro, multi-asset, fixed income, real assets, private equity",
     "strategy_tags": [
@@ -2277,7 +2277,7 @@
       "emerging_markets",
       "equity"
     ],
-    "notes": "Asia insights ~3/mo; sampled piece was a teaser",
+    "notes": "Mostly video/podcast; sampled article a PDF teaser",
     "official_domain": "www.matthewsasia.com",
     "research_links": [
       {
@@ -2370,9 +2370,9 @@
     "fit_score": 0.85,
     "last_validated_at": "2026-05-16T09:04:19.082474+08:00",
     "quality": "MEDIUM",
-    "quality_score": 0.55,
-    "topics": "emerging markets, Asia equity, China, India",
-    "last_deep_analyzed_at": "2026-11-06T01:03:38Z",
+    "quality_score": 0.5,
+    "topics": "emerging markets, Asia, China, Japan, equity",
+    "last_deep_analyzed_at": "2026-12-14T01:04:29Z",
     "synthesis_priority_set_at": "2026-06-03T09:05:38.825095+08:00",
     "synthesis_attempted_at": "2026-06-03T01:08:23.985559+00:00",
     "synthesis_outcome": "success",
@@ -5312,9 +5312,9 @@
     "last_discovered_at": "2026-11-12T09:03:02.262180+08:00",
     "quality": "MEDIUM",
     "quality_score": 0.55,
-    "topics": "equity, value investing, quarterly commentary",
-    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.65)",
-    "last_deep_analyzed_at": "2026-11-06T01:03:38Z",
+    "topics": "equity, value investing, fixed income, quarterly commentary",
+    "notes": "Quarterly batch, latest 09-30; full text in PDFs",
+    "last_deep_analyzed_at": "2026-12-14T01:04:29Z",
     "template_attempts": [
       {
         "at": "2026-11-18T01:05:41+00:00",
@@ -6567,7 +6567,7 @@
     "name": "TCW",
     "homepage_url": "https://www.tcw.com",
     "source": "manual",
-    "status": "discovered",
+    "status": "inaccessible",
     "strategy_tags": [
       "fixed_income",
       "private_credit",
@@ -6647,9 +6647,30 @@
         "path": "Insights/2026/2026-11-06-Bloomberg-Intelligence-Podcast-AUDIO"
       }
     ],
-    "status_since": "2026-12-13T09:04:35.920146+08:00",
+    "status_since": "2026-12-14T09:03:05.687491+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-13T09:04:18.080668+08:00",
-    "added_at": "2026-12-13"
+    "added_at": "2026-12-13",
+    "is_publicly_accessible": false,
+    "has_article_index": false,
+    "last_screened_at": "2026-12-14T09:03:02.283613+08:00",
+    "screening_signals": {
+      "status_code": 200,
+      "has_password_input": false,
+      "login_marker_count": 1,
+      "article_tags": 11,
+      "time_tags": 0,
+      "date_patterns": 0,
+      "h2_tags": 1,
+      "article_signals": 1
+    },
+    "screening_reason": "Insufficient article index signals",
+    "fit_score": 0.94,
+    "last_validated_at": "2026-12-14T09:03:05.687474+08:00",
+    "quality": "MEDIUM",
+    "quality_score": 0.65,
+    "topics": "rates, securitized credit, asset-backed finance, AI",
+    "notes": "RECOMMEND: ~weekly credit/rates research, free",
+    "last_deep_analyzed_at": "2026-12-14T01:04:29Z"
   }
 ]

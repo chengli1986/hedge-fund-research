@@ -2317,6 +2317,40 @@
           "label": "bad"
         }
       ]
+    },
+    "tcw": {
+      "last_discovered_at": "2026-12-14T09:03:05.687474+08:00",
+      "discovered_by": "discover_candidate_entrypoints",
+      "entrypoints": [
+        {
+          "url": "https://www.tcw.com/insights?facetName=format&facetValue=Article#results-container",
+          "final_score": 0.94,
+          "domain_score": 1.0,
+          "path_score": 1.0,
+          "structure_score": 1.0,
+          "gate_penalty": 0.3,
+          "active": true
+        },
+        {
+          "url": "https://www.tcw.com/insights/2026/2026-11-21-abf-watersgetchoppy",
+          "final_score": 0.94,
+          "domain_score": 1.0,
+          "path_score": 1.0,
+          "structure_score": 1.0,
+          "gate_penalty": 0.3,
+          "active": false
+        },
+        {
+          "url": "https://www.tcw.com/Insights?facetName=topic&facetValue=Asset-Backed%20Finance%20(ABF)#results-container",
+          "final_score": 0.94,
+          "domain_score": 1.0,
+          "path_score": 1.0,
+          "structure_score": 1.0,
+          "gate_penalty": 0.3,
+          "active": false
+        }
+      ],
+      "rejected_pages": []
     }
   }
 }
