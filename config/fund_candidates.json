@@ -6355,13 +6355,13 @@
     "name": "Gabelli Funds",
     "homepage_url": "https://gabelli.com",
     "source": "manual",
-    "status": "visitable",
+    "status": "watchlist",
     "strategy_tags": [
       "equity",
       "event_driven"
     ],
     "added_at": "2026-12-07",
-    "status_since": "2026-12-08T09:03:04.410989+08:00",
+    "status_since": "2026-12-14T09:04:39.956896+08:00",
     "research_url": "https://gabelli.com/insights/gabelli-media/press-releases/",
     "rss_url": "https://gabelli.com/feed/",
     "official_domain": "gabelli.com",
@@ -6463,7 +6463,7 @@
     "quality": "MEDIUM",
     "quality_score": 0.68,
     "topics": "US equities, single-stock research, event-driven",
-    "notes": "Data-rich white papers 12-07; URL is press releases",
+    "notes": "Trial failed: articles on only 1/7 days",
     "last_deep_analyzed_at": "2026-12-08T01:04:48Z"
   },
   {
