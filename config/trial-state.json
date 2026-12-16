@@ -15586,9 +15586,7 @@
       "days_with_articles": 1,
       "avg_quality_score": 0.0,
       "newest_article_date": "2026-11-11"
-    }
-  ],
-  "active_trials": [
+    },
     {
       "id": "alphasimplex",
       "name": "AlphaSimplex Group",
@@ -15598,7 +15596,7 @@
       "quality": "MEDIUM",
       "topics": "managed futures, trend following, macro, quant",
       "start_date": "2026-12-10",
-      "end_date": null,
+      "end_date": "2026-12-16",
       "daily_checks": {
         "2026-12-10": {
           "accessible": true,
@@ -15713,10 +15711,29 @@
           ],
           "error": null,
           "fetcher_used": false
+        },
+        "2026-12-16": {
+          "accessible": true,
+          "article_count": 9,
+          "date_count": 0,
+          "newest_date": null,
+          "article_urls": [
+            "https://www.alphasimplex.com/articles/navigating-geopolitical-risk-evidence-from-markets-and-managed-futures",
+            "https://www.alphasimplex.com/articles/assessing-alpha-in-macro-strategies",
+            "https://www.alphasimplex.com/articles/themes-of-2025",
+            "https://www.alphasimplex.com/articles/market-cycles-and-managed-futures-drawdowns",
+            "https://www.alphasimplex.com/articles/the-patience-premium-staying-the-course-in-managed-futures-after-drawdowns",
+            "https://www.alphasimplex.com/articles/trade-war-crisis-or-correction-managed-futures-and-crisis-alpha-in-2025",
+            "https://www.alphasimplex.com/articles/tracking-trend-a-closer-look-at-managed-futures-index-replication",
+            "https://www.alphasimplex.com/articles/themes-of-2024",
+            "https://www.alphasimplex.com/articles/trend-following-in-a-defensive-rotation-reflections-on-past-crisis-periods"
+          ],
+          "error": null,
+          "fetcher_used": false
         }
       },
-      "auto_decided": false,
-      "outcome": null,
+      "auto_decided": true,
+      "outcome": "inconclusive",
       "quality_samples": [
         {
           "sampled": 0,
@@ -15777,9 +15794,24 @@
           "js_only_checked": 9,
           "day": 6,
           "date": "2026-12-15"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "Could not extract text from any article",
+          "js_only_count": 9,
+          "js_only_checked": 9,
+          "day": 7,
+          "date": "2026-12-16"
         }
-      ]
-    },
+      ],
+      "total_articles": 63,
+      "days_with_articles": 7,
+      "avg_quality_score": 0.0
+    }
+  ],
+  "active_trials": [
     {
       "id": "aspect-capital",
       "name": "Aspect Capital",
@@ -15849,6 +15881,25 @@
           "fetcher_used": false
         },
         "2026-12-15": {
+          "accessible": true,
+          "article_count": 11,
+          "date_count": 0,
+          "newest_date": null,
+          "article_urls": [
+            "https://www.aspectcapital.com/insight/hedgenordic-cta-round-table-2026/",
+            "https://www.aspectcapital.com/insight/rethinking-diversification-in-a-world-where-bonds-may-no-longer-be-enough/",
+            "https://www.aspectcapital.com/insight/principles-of-trend-following-facts-or-fiction/",
+            "https://www.aspectcapital.com/insight/hedgenordic-thinking-outside-the-6040-box-how-active-and-dynamic-commodities-can-complement-bonds/",
+            "https://www.aspectcapital.com/insight/rethinking-diversification-bonds-commodities-and-trend-in-the-current-market-regime/",
+            "https://www.aspectcapital.com/insight/rcm-alternatives-podcast-with-christopher-reeve/",
+            "https://www.aspectcapital.com/insight/trend-following-why/",
+            "https://www.aspectcapital.com/insight/trend-following-how/",
+            "https://www.aspectcapital.com/insight/wealth-management/"
+          ],
+          "error": null,
+          "fetcher_used": false
+        },
+        "2026-12-16": {
           "accessible": true,
           "article_count": 11,
           "date_count": 0,
@@ -15983,9 +16034,17 @@
           "error": "No new (un-sampled) article links available",
           "day": 4,
           "date": "2026-12-15"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No new (un-sampled) article links available",
+          "day": 5,
+          "date": "2026-12-16"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-15"
+  "last_summary_sent_date": "2026-12-16"
 }
