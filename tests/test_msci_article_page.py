@@ -370,3 +370,35 @@ def test_the_url_of_a_page_that_changed_while_read_never_pairs_with_the_old_html
     res = _fetch()
     assert Flipping.reads >= 2
     assert res.failure is None and "OTHER ARTICLE" not in res.html and "factor index" in res.html
+
+
+def test_a_404_is_kept_when_the_html_arrives_after_the_deadline(browser, monkeypatch):
+    st = browser([ARTICLE], status=404)
+    t = {"now": 0.0}
+    monkeypatch.setattr(msci_gate.time, "monotonic", lambda: t["now"])
+    page, orig = st["page"], st["page"].content
+    page.content = lambda: (t.update(now=t["now"] + 31.0), orig())[1]
+    res = _fetch(total_timeout_s=30)
+    assert res.html is None and res.failure == ("page_gone", f"HTTP 404 at {URL}")
+
+
+def test_a_late_read_never_pairs_new_status_with_old_html(browser, monkeypatch):
+    """403 refusal page read in time, then the site answers 200, but that html
+    only comes back after the deadline: the refusal page is judged by its own 403."""
+    nav = "<a href='/x'>l</a>" * 25
+    refusal = f"<html><body>{nav}<article><p>{BODY}</p></article></body></html>"
+    st = browser([refusal, ARTICLE], status=403)
+    t = {"now": 0.0}
+    monkeypatch.setattr(msci_gate.time, "monotonic", lambda: t["now"])
+    page = st["page"]
+    reads = {"n": 0}
+    def content():
+        reads["n"] += 1
+        if reads["n"] == 1:
+            return refusal                       # in time, no <main>: keeps polling
+        page.handlers["response"](FakeResponse(200, URL, page.main_frame))
+        t["now"] += 31.0                         # the second html arrives too late
+        return ARTICLE
+    page.content = content
+    res = _fetch(total_timeout_s=30)
+    assert res.html is None and res.failure[0] == "access_denied"

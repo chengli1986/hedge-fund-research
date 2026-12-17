@@ -300,6 +300,7 @@ class ArticlePage:
     final_url: str = ""
     status: Optional[int] = None
     failure: Optional[tuple] = None      # (label, detail) when nothing may be stored
+    gone: Optional[int] = None           # a 404/410 the site answered, even if no html was read after it
 
 
 def looks_like_akamai_challenge(html: str) -> bool:
@@ -381,7 +382,7 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                         out.failure = ("fetch_error",
                                        f"navigation failed: {type(e).__name__}: {str(e)[:200]}")
                     return out
-                html, final_url, clear_since = "", "", None
+                html, final_url, status, clear_since = "", "", None, None
                 while time.monotonic() < deadline:
                     try:
                         before = page.url
@@ -395,6 +396,7 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                     if before != after:    # the page changed while it was read: read again
                         continue
                     html, final_url = got, after
+                    status = docs[-1][0] if docs else None     # the answer this html belongs to
                     if looks_like_akamai_challenge(html):
                         clear_since = None
                     elif "<main" in html.lower():
@@ -405,7 +407,8 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                             break
                     time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
                 out.html, out.final_url = html, final_url
-                out.status = docs[-1][0] if docs else None
+                out.status = status
+                out.gone = docs[-1][0] if docs and docs[-1][0] in (404, 410) else None
             finally:
                 browser.close()
     except Exception as e:
@@ -416,7 +419,8 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
         _last_article_fetch = time.monotonic()
     if not out.html:
         out.html = None
-        out.failure = ("fetch_error", "no page content read")
+        out.failure = (("page_gone", f"HTTP {out.gone} at {url}") if out.gone
+                       else ("fetch_error", "no page content read"))
         return out
     out.failure = _judge(url, out.html, out.final_url, out.status)
     if out.failure:
