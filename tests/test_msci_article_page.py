@@ -160,10 +160,12 @@ def test_the_page_is_a_stock_browser_with_no_disguise_and_one_navigation(browser
 
 
 def test_a_challenge_that_never_clears_is_blocked_with_the_marker_as_evidence(browser):
-    browser([CHALLENGE])
+    st = browser([CHALLENGE])
     res = _fetch(total_timeout_s=5)
     assert res.html is None
     assert res.failure[0] == "blocked_by_bot_protection" and "Akamai" in res.failure[1]
+    assert "Challenge Validation" in res.failure[1]           # which marker matched
+    assert len(st["page"].goto_calls) == 1                    # no second navigation after the timeout
 
 
 def test_a_challenge_next_to_a_main_is_still_refused(browser):
@@ -270,3 +272,44 @@ def test_a_change_in_the_msci_page_code_moves_only_the_msci_version(monkeypatch)
     assert fc.code_version_for(msci) != before_m
     assert [fc.code_version_for(a) for a in others] == before_o
     assert fc._fetch_content_msci.code_deps == ("msci_gate",)
+
+
+def test_other_4xx_and_a_challenge_with_a_5xx_are_not_stored(browser):
+    for status, label in ((400, "fetch_error"), (403, "blocked_by_bot_protection"), (429, "blocked_by_bot_protection")):
+        browser([ARTICLE], status=status)
+        res = _fetch()
+        assert res.html is None and res.failure[0] == label, status
+    browser([CHALLENGE], status=503)
+    res = _fetch(total_timeout_s=3)
+    assert "HTTP 503" in res.failure[1]
+    assert res.failure[0] == "blocked_by_bot_protection"
+
+
+def test_a_404_seen_before_the_load_event_timed_out_stays_page_gone(browser):
+    class Slow(FakePage):
+        def goto(self, url, **kw):
+            self.goto_calls.append((url, kw))
+            self.handlers["response"](FakeResponse(404, self.url, self.main_frame))
+            raise TimeoutError("Timeout exceeded")
+    st = browser([ARTICLE])
+    st["pw"].page = st["page"] = Slow([ARTICLE])
+    res = _fetch()
+    assert res.html is None and res.failure == ("page_gone", f"HTTP 404 at {URL}")
+
+
+def test_the_budget_covers_launch_and_the_wait_not_just_the_polling(browser, monkeypatch):
+    """30 s in all: the navigation gets only what is left, and a page that
+    clears after the deadline is not accepted."""
+    st = browser([CHALLENGE] * 25 + [ARTICLE])     # clears only after the 30 s are gone
+    t = {"now": 0.0}
+    monkeypatch.setattr(msci_gate.time, "monotonic", lambda: t["now"])
+    monkeypatch.setattr(msci_gate.time, "sleep", lambda s: t.update(now=t["now"] + s))
+    orig = st["pw"].chromium.launch
+    def slow_launch(*a, **k):
+        t["now"] += 20.0                      # a slow browser start eats the budget
+        return orig(*a, **k)
+    st["pw"].chromium.launch = slow_launch
+    res = _fetch(total_timeout_s=30)
+    assert st["page"].goto_calls[0][1]["timeout"] <= 10000
+    assert t["now"] <= 30.5                  # never past the budget by more than one poll
+    assert res.html is None and res.failure[0] == "blocked_by_bot_protection"

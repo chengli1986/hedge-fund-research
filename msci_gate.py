@@ -312,16 +312,25 @@ def _same_article_path(requested: str, final: str) -> bool:
     return norm(requested) == norm(final)
 
 
+def _challenge_marker(html: str) -> str:
+    m = _AKAMAI_CHALLENGE.search(html or "")
+    return "title Challenge Validation" if m and "title" in m.group(0).lower() else "cp_clge_done"
+
+
 def _judge(url: str, html: str, final_url: str, status: Optional[int]) -> Optional[tuple]:
     """(label, detail) when this page must not be stored, else None."""
     import failure_labels
 
+    if looks_like_akamai_challenge(html):
+        return ("blocked_by_bot_protection",
+                f"Akamai challenge ({_challenge_marker(html)}) still shown after waiting"
+                + (f", HTTP {status}" if status else ""))
     if status in (404, 410):
         return "page_gone", f"HTTP {status} at {url}"
-    if status is not None and status >= 500:
+    if status in (403, 429):
+        return "blocked_by_bot_protection", f"HTTP {status} at {url}"
+    if status is not None and status >= 400:
         return "fetch_error", f"HTTP {status} at {url}"
-    if looks_like_akamai_challenge(html):
-        return "blocked_by_bot_protection", "Akamai challenge page still shown after waiting"
     if final_url and not _same_article_path(url, final_url):
         if failure_labels._redirected_away(url, final_url):
             return "page_gone", f"redirected to {final_url}"
@@ -345,6 +354,8 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
     """
     global _last_article_fetch
     _wait_between_articles()
+    started = time.monotonic()           # the 30 s covers launch, navigation and waiting out the challenge
+    deadline = started + total_timeout_s
     out = ArticlePage()
     docs: list = []
     try:
@@ -355,20 +366,29 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                 page = browser.new_context().new_page()
                 page.on("response", lambda r: docs.append((r.status, r.url))
                         if r.request.resource_type == "document" and r.frame == page.main_frame else None)
-                deadline = time.monotonic() + total_timeout_s
                 try:
                     page.goto(url, wait_until="domcontentloaded",
-                              timeout=int(total_timeout_s * 1000))
+                              timeout=max(1000, int((deadline - time.monotonic()) * 1000)))
                 except Exception as e:
-                    out.failure = ("fetch_error", f"navigation failed: {type(e).__name__}: {str(e)[:200]}")
+                    seen = docs[-1][0] if docs else None
+                    if seen in (404, 410):      # the site answered before the load event gave up
+                        out.failure = ("page_gone", f"HTTP {seen} at {url}")
+                    else:
+                        out.failure = ("fetch_error",
+                                       f"navigation failed: {type(e).__name__}: {str(e)[:200]}")
                     return out
-                html, clear_since = "", None
+                html, final_url, clear_since = "", "", None
                 while time.monotonic() < deadline:
                     try:
-                        html = page.content()
+                        before = page.url
+                        got = page.content()
+                        final_url = page.url
                     except Exception:      # the challenge reloads the page under us
-                        time.sleep(0.5)
+                        time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
                         continue
+                    if before != final_url:    # the page changed while it was read: read again
+                        continue
+                    html = got
                     if looks_like_akamai_challenge(html):
                         clear_since = None
                     elif "<main" in html.lower():
@@ -377,8 +397,8 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                         clear_since = clear_since or time.monotonic()
                         if time.monotonic() - clear_since >= _SETTLE_S:
                             break
-                    time.sleep(0.5)
-                out.html, out.final_url = html, page.url
+                    time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+                out.html, out.final_url = html, final_url
                 out.status = docs[-1][0] if docs else None
             finally:
                 browser.close()
