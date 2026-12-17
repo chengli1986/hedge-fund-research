@@ -15917,6 +15917,25 @@
           ],
           "error": null,
           "fetcher_used": false
+        },
+        "2026-12-17": {
+          "accessible": true,
+          "article_count": 11,
+          "date_count": 0,
+          "newest_date": null,
+          "article_urls": [
+            "https://www.aspectcapital.com/insight/hedgenordic-cta-round-table-2026/",
+            "https://www.aspectcapital.com/insight/rethinking-diversification-in-a-world-where-bonds-may-no-longer-be-enough/",
+            "https://www.aspectcapital.com/insight/principles-of-trend-following-facts-or-fiction/",
+            "https://www.aspectcapital.com/insight/hedgenordic-thinking-outside-the-6040-box-how-active-and-dynamic-commodities-can-complement-bonds/",
+            "https://www.aspectcapital.com/insight/rethinking-diversification-bonds-commodities-and-trend-in-the-current-market-regime/",
+            "https://www.aspectcapital.com/insight/rcm-alternatives-podcast-with-christopher-reeve/",
+            "https://www.aspectcapital.com/insight/trend-following-why/",
+            "https://www.aspectcapital.com/insight/trend-following-how/",
+            "https://www.aspectcapital.com/insight/wealth-management/"
+          ],
+          "error": null,
+          "fetcher_used": false
         }
       },
       "auto_decided": false,
@@ -16042,9 +16061,17 @@
           "error": "No new (un-sampled) article links available",
           "day": 5,
           "date": "2026-12-16"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No new (un-sampled) article links available",
+          "day": 6,
+          "date": "2026-12-17"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-16"
+  "last_summary_sent_date": "2026-12-17"
 }
