@@ -276,7 +276,7 @@ def test_a_change_in_the_msci_page_code_moves_only_the_msci_version(monkeypatch)
 
 def test_other_4xx_and_a_challenge_with_a_5xx_are_not_stored(browser):
     for status, label in ((400, "fetch_error"), (403, "blocked_by_bot_protection"), (429, "blocked_by_bot_protection")):
-        browser([ARTICLE], status=status)
+        browser([ARTICLE.replace("<main>", "<main>" + "<a href='/x'>l</a>" * 2)], status=status)
         res = _fetch()
         assert res.html is None and res.failure[0] == label, status
     browser([CHALLENGE], status=503)
@@ -313,3 +313,60 @@ def test_the_budget_covers_launch_and_the_wait_not_just_the_polling(browser, mon
     assert st["page"].goto_calls[0][1]["timeout"] <= 10000
     assert t["now"] <= 30.5                  # never past the budget by more than one poll
     assert res.html is None and res.failure[0] == "blocked_by_bot_protection"
+
+
+def test_a_site_refusal_page_with_its_own_navigation_is_access_denied_as_the_existing_rules_say(browser):
+    nav = "<a href='/x'>l</a>" * 25
+    browser([f"<html><body>{nav}<main><p>{BODY}</p></main></body></html>"], status=403)
+    res = _fetch()
+    assert res.html is None and res.failure[0] == "access_denied"
+
+
+def test_no_navigation_is_started_when_the_launch_used_the_whole_budget(browser, monkeypatch):
+    st = browser([ARTICLE])
+    t = {"now": 0.0}
+    monkeypatch.setattr(msci_gate.time, "monotonic", lambda: t["now"])
+    orig = st["pw"].chromium.launch
+    def slow_launch(*a, **k):
+        t["now"] += 31.0
+        return orig(*a, **k)
+    st["pw"].chromium.launch = slow_launch
+    res = _fetch(total_timeout_s=30)
+    assert st["page"].goto_calls == [] and res.failure[0] == "fetch_error"
+
+
+def test_a_page_read_back_after_the_deadline_is_not_accepted(browser, monkeypatch):
+    st = browser([ARTICLE])
+    t = {"now": 0.0}
+    monkeypatch.setattr(msci_gate.time, "monotonic", lambda: t["now"])
+    page = st["page"]
+    orig = page.content
+    def late_content():
+        t["now"] += 31.0
+        return orig()
+    page.content = late_content
+    res = _fetch(total_timeout_s=30)
+    assert res.html is None and res.failure is not None
+
+
+def test_the_url_of_a_page_that_changed_while_read_never_pairs_with_the_old_html(browser):
+    """The first read returns another article's html while the url flips to the
+    requested one underneath it; that pair is discarded and the page read again."""
+    other = "https://www.msci.com/research-and-insights/blog-post/another-article"
+
+    class Flipping(FakePage):
+        reads = 0
+
+        def content(self):
+            Flipping.reads += 1
+            if Flipping.reads == 1:
+                html = ARTICLE.replace(BODY, "OTHER ARTICLE " * 10)
+                self.url = URL            # the navigation landed while we were reading
+                return html
+            return ARTICLE
+    st = browser([ARTICLE])
+    page = Flipping([ARTICLE], final_url=other)
+    st["pw"].page = st["page"] = page
+    res = _fetch()
+    assert Flipping.reads >= 2
+    assert res.failure is None and "OTHER ARTICLE" not in res.html and "factor index" in res.html

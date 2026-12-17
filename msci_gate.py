@@ -325,12 +325,13 @@ def _judge(url: str, html: str, final_url: str, status: Optional[int]) -> Option
         return ("blocked_by_bot_protection",
                 f"Akamai challenge ({_challenge_marker(html)}) still shown after waiting"
                 + (f", HTTP {status}" if status else ""))
-    if status in (404, 410):
-        return "page_gone", f"HTTP {status} at {url}"
-    if status in (403, 429):
-        return "blocked_by_bot_protection", f"HTTP {status} at {url}"
     if status is not None and status >= 400:
-        return "fetch_error", f"HTTP {status} at {url}"
+        # the same evidence the requests path would have recorded, judged by the existing rules
+        label, detail = failure_labels.classify_content_failure({"responses": [{
+            "status": status, "url": url, "final_url": final_url, "content_type": "text/html",
+            "challenge": False, "links": failure_labels.count_links(html),
+            "media_player": False}]})
+        return (label, detail) if label != "unknown" else ("fetch_error", f"HTTP {status} at {url}")
     if final_url and not _same_article_path(url, final_url):
         if failure_labels._redirected_away(url, final_url):
             return "page_gone", f"redirected to {final_url}"
@@ -366,9 +367,12 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                 page = browser.new_context().new_page()
                 page.on("response", lambda r: docs.append((r.status, r.url))
                         if r.request.resource_type == "document" and r.frame == page.main_frame else None)
+                left = deadline - time.monotonic()
+                if left <= 0:                  # a slow start used the whole budget
+                    out.failure = ("fetch_error", "time budget used up before navigation")
+                    return out
                 try:
-                    page.goto(url, wait_until="domcontentloaded",
-                              timeout=max(1000, int((deadline - time.monotonic()) * 1000)))
+                    page.goto(url, wait_until="domcontentloaded", timeout=max(1, int(left * 1000)))
                 except Exception as e:
                     seen = docs[-1][0] if docs else None
                     if seen in (404, 410):      # the site answered before the load event gave up
@@ -382,13 +386,15 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
                     try:
                         before = page.url
                         got = page.content()
-                        final_url = page.url
+                        after = page.url
                     except Exception:      # the challenge reloads the page under us
                         time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
                         continue
-                    if before != final_url:    # the page changed while it was read: read again
+                    if time.monotonic() > deadline:      # read too late to count
+                        break
+                    if before != after:    # the page changed while it was read: read again
                         continue
-                    html = got
+                    html, final_url = got, after
                     if looks_like_akamai_challenge(html):
                         clear_since = None
                     elif "<main" in html.lower():
@@ -409,6 +415,7 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
     finally:
         _last_article_fetch = time.monotonic()
     if not out.html:
+        out.html = None
         out.failure = ("fetch_error", "no page content read")
         return out
     out.failure = _judge(url, out.html, out.final_url, out.status)
