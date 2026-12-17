@@ -1176,6 +1176,9 @@ class TestMsciLayout:
         html = f"""<html><body><header>MSCI menu</header><main>
           <section class="section"><div class="ms-flex ms-flex-col ms-gap-4"><p>Preview</p><p>{body}</p></div></section>
         </main><footer>Footer links</footer></body></html>"""
+        import msci_gate
+        monkeypatch.setattr(msci_gate, "fetch_article_page",
+                            lambda u, **k: msci_gate.ArticlePage(html=html, final_url=u, status=200))
         text, status, paths = _run_fetcher(fc._fetch_content_msci, html, tmp_path, monkeypatch)
         assert paths == ["primary"]
         assert "factor index is built" in text

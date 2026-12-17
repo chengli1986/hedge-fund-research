@@ -1346,7 +1346,7 @@ def _fetch_content_kkr(article: dict) -> Optional[tuple[Path, str]]:
 
 
 def _fetch_content_msci(article: dict) -> Optional[tuple[Path, str]]:
-    """Fetch MSCI Research & Insights article content via requests.
+    """Fetch MSCI Research & Insights article content (stock browser; requests gets the Akamai challenge).
 
     MSCI's article pages are SSR-rendered (despite the listing page being
     Next.js CSR — listing requires Playwright but article body is in initial
@@ -1382,18 +1382,21 @@ def _fetch_content_msci(article: dict) -> Optional[tuple[Path, str]]:
     url = article["url"]
     log.info("  MSCI: fetching article page %s", url)
 
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=30)
-        resp.raise_for_status()
-    except Exception as e:
-        log.error("  MSCI: fetch failed: %s", e)
+    # A plain requests.get gets Akamai's challenge page (2026-12-17); a stock
+    # browser passes it. The whole page comes back so the gated-paper markers
+    # below are still read from the full HTML.
+    page = msci_gate.fetch_article_page(url)
+    if page.failure:
+        note_failure_hint(*page.failure)
+        log.warning("  MSCI: article page not usable (%s): %s", page.failure[0], page.failure[1])
         return None
+    page_html = page.html
 
-    text = _normalize_html(resp.text, "main")
+    text = _normalize_html(page_html, "main")
 
     slug = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
     gated = re.findall(r'pdfDamPath\\?"\s*:\s*\\?"(/content/dam/[^"\\]+\.pdf)\\?"[^{}]*?'
-                       r'formHandlerType\\?"\s*:\s*\\?"gated-pdf', resp.text)
+                       r'formHandlerType\\?"\s*:\s*\\?"gated-pdf', page_html)
     if "/paper/" in url and gated:
         own = sorted({p for p in gated if f"/paper/{slug}/" in p})
         if len(own) == 1:

@@ -35,9 +35,18 @@ def _page(*payloads):
     return f"<html><body><main><p>{PREVIEW}</p></main>{''.join(payloads)}</body></html>"
 
 
+def _serve_page(monkeypatch, page, url=URL):
+    """The article page now comes from msci_gate's stock browser, not requests (2026-12-17)."""
+    import msci_gate
+    monkeypatch.setattr(msci_gate, "fetch_article_page",
+                        lambda u, **k: msci_gate.ArticlePage(html=page, final_url=u, status=200))
+
+
 def _run(tmp_path, monkeypatch, page, url=URL, pdf_status=200, form=None):
     """`form` is what the form fallback (msci_gate) returns; its calls land in `asked`."""
     import msci_gate
+
+    _serve_page(monkeypatch, page, url)
 
     monkeypatch.setattr(fc, "CONTENT_DIR", tmp_path)
     asked = []
@@ -49,9 +58,7 @@ def _run(tmp_path, monkeypatch, page, url=URL, pdf_status=200, form=None):
         if u.endswith(".pdf"):
             return MagicMock(status_code=pdf_status, headers={"Content-Type": "application/pdf"},
                              content=b"%PDF-1.6 " + b"x" * 20000)
-        r = MagicMock(status_code=200, text=page)
-        r.raise_for_status = lambda: None
-        return r
+        raise AssertionError(f"the article page must not be fetched with requests: {u}")
 
     monkeypatch.setattr(fc.requests, "get", fake_get)
     monkeypatch.setattr(fc, "_pdf_text", lambda content: PDF_TEXT)
@@ -99,10 +106,10 @@ def test_an_unreadable_or_short_gated_pdf_stores_nothing(tmp_path, monkeypatch):
             import msci_gate
             monkeypatch.setattr(fc, "CONTENT_DIR", tmp_path)
             monkeypatch.setattr(msci_gate, "fetch_gated_pdf", lambda *a, **k: None)
+            _serve_page(monkeypatch, _page(_payload(DAM)))
             monkeypatch.setattr(fc.requests, "get", lambda u, **k: MagicMock(
                 status_code=200, headers={"Content-Type": "application/pdf"},
-                content=b"%PDF-1.6 " + b"x" * 20000) if u.endswith(".pdf") else MagicMock(
-                status_code=200, text=_page(_payload(DAM)), raise_for_status=lambda: None))
+                content=b"%PDF-1.6 " + b"x" * 20000))
             return fc._fetch_content_msci({"id": "msci-2", "title": TITLE, "url": URL})
         outcome, evidence = fc.fetch_with_evidence({"id": "msci-2", "url": URL}, fetcher)
         assert outcome is None and not (tmp_path / "msci-2.txt").exists()

@@ -33,7 +33,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -272,3 +274,124 @@ def fetch_gated_pdf(page_url: str, pdf_url: str, *, config_path: Optional[Path] 
         return None
     marker.unlink(missing_ok=True)
     return body
+
+
+# --- article pages behind the Akamai challenge (2026-12-17) -----------------
+# A plain requests.get of an article page returns Akamai's "Challenge
+# Validation" page (HTTP 200, ~1.9 KB, needs JavaScript). A stock Playwright
+# Chromium passes it on its own. Decided with the user 12-17: the browser must
+# pass the challenge in its DEFAULT configuration -- no user agent, viewport,
+# init script, stored state or any other disguise, and no switching to another
+# way of fetching when it does not pass. If that ever stops working the source
+# is a known block and is not worked around (tests/test_msci_article_page.py
+# pins the default configuration). Kept here, not in fetch_content.py, so that
+# it counts toward the MSCI code version only (msci_gate is in code_deps).
+ARTICLE_TOTAL_TIMEOUT_S = 30.0       # the whole page: navigation plus waiting out the challenge
+ARTICLE_MIN_GAP_S = 3.0              # between two articles
+_SETTLE_S = 3.0                      # no challenge and no <main>: wait this long, then hand the page on
+_AKAMAI_CHALLENGE = re.compile(r"<title>\s*Challenge Validation|cp_clge_done", re.IGNORECASE)
+
+_last_article_fetch = 0.0
+
+
+@dataclass
+class ArticlePage:
+    html: Optional[str] = None
+    final_url: str = ""
+    status: Optional[int] = None
+    failure: Optional[tuple] = None      # (label, detail) when nothing may be stored
+
+
+def looks_like_akamai_challenge(html: str) -> bool:
+    return bool(_AKAMAI_CHALLENGE.search(html or ""))
+
+
+def _same_article_path(requested: str, final: str) -> bool:
+    def norm(u: str) -> str:
+        return urlsplit(u).path.rstrip("/").lower()
+    return norm(requested) == norm(final)
+
+
+def _judge(url: str, html: str, final_url: str, status: Optional[int]) -> Optional[tuple]:
+    """(label, detail) when this page must not be stored, else None."""
+    import failure_labels
+
+    if status in (404, 410):
+        return "page_gone", f"HTTP {status} at {url}"
+    if status is not None and status >= 500:
+        return "fetch_error", f"HTTP {status} at {url}"
+    if looks_like_akamai_challenge(html):
+        return "blocked_by_bot_protection", "Akamai challenge page still shown after waiting"
+    if final_url and not _same_article_path(url, final_url):
+        if failure_labels._redirected_away(url, final_url):
+            return "page_gone", f"redirected to {final_url}"
+        return "fetch_error", f"final URL {final_url} is not the requested article"
+    return None
+
+
+def _wait_between_articles() -> None:
+    global _last_article_fetch
+    gap = ARTICLE_MIN_GAP_S - (time.monotonic() - _last_article_fetch)
+    if _last_article_fetch and gap > 0:
+        time.sleep(gap)
+
+
+def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEOUT_S) -> ArticlePage:
+    """The whole HTML of an MSCI article page, read after the challenge cleared.
+
+    One navigation, one browser opened and closed for this page, a stock
+    Chromium, no networkidle. A page that is not this article (challenge shown
+    to the end, other URL, 404/410, 5xx) carries a failure and no HTML to store.
+    """
+    global _last_article_fetch
+    _wait_between_articles()
+    out = ArticlePage()
+    docs: list = []
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            try:
+                page = browser.new_context().new_page()
+                page.on("response", lambda r: docs.append((r.status, r.url))
+                        if r.request.resource_type == "document" and r.frame == page.main_frame else None)
+                deadline = time.monotonic() + total_timeout_s
+                try:
+                    page.goto(url, wait_until="domcontentloaded",
+                              timeout=int(total_timeout_s * 1000))
+                except Exception as e:
+                    out.failure = ("fetch_error", f"navigation failed: {type(e).__name__}: {str(e)[:200]}")
+                    return out
+                html, clear_since = "", None
+                while time.monotonic() < deadline:
+                    try:
+                        html = page.content()
+                    except Exception:      # the challenge reloads the page under us
+                        time.sleep(0.5)
+                        continue
+                    if looks_like_akamai_challenge(html):
+                        clear_since = None
+                    elif "<main" in html.lower():
+                        break
+                    else:
+                        clear_since = clear_since or time.monotonic()
+                        if time.monotonic() - clear_since >= _SETTLE_S:
+                            break
+                    time.sleep(0.5)
+                out.html, out.final_url = html, page.url
+                out.status = docs[-1][0] if docs else None
+            finally:
+                browser.close()
+    except Exception as e:
+        out.html = None
+        out.failure = ("fetch_error", f"browser failed: {type(e).__name__}: {str(e)[:200]}")
+        return out
+    finally:
+        _last_article_fetch = time.monotonic()
+    if not out.html:
+        out.failure = ("fetch_error", "no page content read")
+        return out
+    out.failure = _judge(url, out.html, out.final_url, out.status)
+    if out.failure:
+        out.html = None
+    return out
