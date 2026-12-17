@@ -402,3 +402,25 @@ def test_a_late_read_never_pairs_new_status_with_old_html(browser, monkeypatch):
     page.content = content
     res = _fetch(total_timeout_s=30)
     assert res.html is None and res.failure[0] == "access_denied"
+
+
+def test_a_gone_answer_that_follows_a_readable_page_still_wins(browser, monkeypatch):
+    """A 200 page without <main> is read in time, then the site answers 404/410 and the
+    html behind it only returns after the deadline: the old body must not be stored."""
+    article_only = f"<html><body><article><p>{BODY}</p></article></body></html>"
+    for gone in (404, 410):
+        st = browser([article_only])
+        t = {"now": 0.0}
+        monkeypatch.setattr(msci_gate.time, "monotonic", lambda: t["now"])
+        page = st["page"]
+        reads = {"n": 0}
+        def content():
+            reads["n"] += 1
+            if reads["n"] == 1:
+                return article_only
+            page.handlers["response"](FakeResponse(gone, URL, page.main_frame))
+            t["now"] += 31.0
+            return article_only
+        page.content = content
+        res = _fetch(total_timeout_s=30)
+        assert res.html is None and res.failure == ("page_gone", f"HTTP {gone} at {URL}")

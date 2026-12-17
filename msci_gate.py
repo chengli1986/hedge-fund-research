@@ -417,10 +417,13 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
         return out
     finally:
         _last_article_fetch = time.monotonic()
+    if out.gone:                         # the site's last word on this page was "gone": keep that label
+        out.html = None
+        out.failure = ("page_gone", f"HTTP {out.gone} at {url}")
+        return out
     if not out.html:
         out.html = None
-        out.failure = (("page_gone", f"HTTP {out.gone} at {url}") if out.gone
-                       else ("fetch_error", "no page content read"))
+        out.failure = ("fetch_error", "no page content read")
         return out
     out.failure = _judge(url, out.html, out.final_url, out.status)
     if out.failure:
