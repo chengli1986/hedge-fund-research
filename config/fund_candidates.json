@@ -6517,7 +6517,7 @@
     "name": "Aspect Capital",
     "homepage_url": "https://www.aspectcapital.com/",
     "source": "manual",
-    "status": "visitable",
+    "status": "promoted",
     "strategy_tags": [
       "quant",
       "macro",
@@ -6537,7 +6537,7 @@
         "path": "insight/hedgenordic-cta-round-table-2026"
       }
     ],
-    "status_since": "2026-12-12T09:03:11.841583+08:00",
+    "status_since": "2026-12-18T09:04:01.576550+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-11T09:04:10.528333+08:00",
     "added_at": "2026-12-11",
@@ -6560,8 +6560,10 @@
     "quality": "MEDIUM",
     "quality_score": 0.5,
     "topics": "trend following, CTA, diversification, commodities",
-    "notes": "Monthly CTA/trend papers; thin teasers, mixed with press",
-    "last_deep_analyzed_at": "2026-12-12T01:03:57Z"
+    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.68)",
+    "last_deep_analyzed_at": "2026-12-12T01:03:57Z",
+    "synthesis_priority": true,
+    "synthesis_priority_set_at": "2026-12-18T09:04:01.576583+08:00"
   },
   {
     "id": "tcw",
