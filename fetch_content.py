@@ -3299,6 +3299,74 @@ def _fetch_content_calamos_investments(article: dict) -> Optional[tuple[Path, st
     return (content_path, "ok")
 
 
+# Off-site "the real piece is elsewhere" links on Aspect teaser pages: press
+# features ("The full article can be viewed here" -> hedgenordic.com,
+# bluetoad.com) and podcast episodes (Apple / Spotify / Youtube buttons).
+_ASPECT_TEASER_LINK = re.compile(
+    r"\bfull (?:article|paper)\b|\bread more\b|\bapple\b|\bspotify\b|\byoutube\b|\blisten\b", re.I)
+
+
+def _fetch_content_aspect_capital(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch Aspect Capital insight content via requests (SSR).
+
+    The listing is aspectcapital.com/insight/ (a card_list template). Every
+    insight page carries only a 450-1,400-char lead in ``div.rich-text``
+    (measured 2026-12-18 on all 10 listed pages). Insight papers put the full
+    piece behind ``#downloadForm`` as a free /documents/<n>/...pdf (no form
+    to fill: the link answers 200 application/pdf); that PDF is the body,
+    checked against the page title by ``_linked_article_pdf``. Pages without
+    a PDF are either Aspect's own write-up (kept when >= 500 chars) or a
+    teaser for a piece hosted elsewhere (press feature, podcast) — refused,
+    so they stay title-only.
+    """
+    url = article["url"]
+    log.info("  Aspect: fetching article page %s", url)
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        log.error("  Aspect: fetch failed: %s", e)
+        return None
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    h1 = soup.select_one("h1")
+    title = (h1.get_text(" ", strip=True) if h1 else "") or article.get("title", "")
+
+    pdf_link = soup.select_one('#downloadForm a[href*="/documents/"]')
+    if pdf_link is not None:
+        text = _linked_article_pdf(pdf_link, url, title, "Aspect")
+        if not _check_min_content_length(text, 500):
+            log.warning("  Aspect: insight PDF unusable (%d chars): %s", len(text), url)
+            return None
+    else:
+        blocks = []
+        for block in soup.select("div.rich-text, div.col-md-9"):
+            if block.find_parent("div", class_="rich-text") or block.find_parent("div", class_="col-md-9"):
+                continue  # nested inside a block already taken
+            lead = block.get_text(" ", strip=True)
+            if lead.startswith(("Note:", "Insight Paper Disclosures")):
+                continue  # legal boilerplate
+            blocks.append(block)
+        site = (urlsplit(url).hostname or "").removeprefix("www.")
+        for block in blocks:
+            for a in block.select("a[href]"):
+                host = urlsplit(urljoin(url, a["href"])).hostname or ""
+                own = host == site or host.endswith("." + site)
+                if not own and _ASPECT_TEASER_LINK.search(
+                        a.get_text(" ", strip=True)):
+                    log.info("  Aspect: teaser for an off-site piece (%s), title-only: %s", host, url)
+                    return None
+        text = "\n\n".join(_normalize_html(str(b), "p, li, h2, h3, h4") for b in blocks).strip()
+        if not _check_min_content_length(text, 500):
+            log.warning("  Aspect: extracted text too short (%d chars)", len(text))
+            return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  Aspect: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3361,6 +3429,7 @@ CONTENT_FETCHERS = {
     "gcm-grosvenor": _fetch_content_gcm_grosvenor,
     "sculptor-capital": _fetch_content_sculptor_capital,
     "calamos-investments": _fetch_content_calamos_investments,
+    "aspect-capital": _fetch_content_aspect_capital,
 }
 
 

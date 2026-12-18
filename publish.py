@@ -101,6 +101,7 @@ BADGE_COLORS: dict[str, str] = {
     "gcm-grosvenor": "#a00078",             # GCM Grosvenor raspberry (grid search with all 58 existing, contrast 4.5-9: min RGB dist 50.7 — 50.7 to Research Affiliates, 51.9 to Natixis, 53.1 to Loomis; WCAG AA 7.6:1 on white)
     "sculptor-capital": "#0000f8",          # Sculptor electric blue (grid search with all 59 existing, contrast 4.5-9: min RGB dist 49.3 — 49.3 to Crescat, 67.9 to RBC BlueBay, 82.9 to MSCI; WCAG AA 8.9:1 on white)
     "calamos-investments": "#e80048",       # Calamos crimson (grid search with all 60 existing, contrast 4.5-9: min RGB dist 48.8 — 48.8 to #c2185b Research Affiliates, 54.3 to #e01818, 80.4 to #e00098 CFM; WCAG AA 4.64:1 on white)
+    "aspect-capital": "#d020b8",            # Aspect fuchsia (grid search with all 61 existing, contrast 4.5-9, HLS saturation <=0.85 and lightness >=0.25: min RGB dist 48.0 — 48.0 to #e00098 CFM, 49.7 to #a31fa3 Loomis, 51.2 to #c018e8 Fulcrum; WCAG AA 4.58:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -541,6 +542,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "美国伊利诺伊州内珀维尔的资产管理公司，1977 年由 John P. Calamos Sr. 创立，2017 年再度私有化。可转债投资先驱，管理规模约 ~$51B（其中约 260 亿美元为流动性另类策略），业务覆盖可转债、市场中性收益等流动性另类、多资产、股票与固收，并发行结构化下行保护 ETF。",
         "notable_en": "Convertible-securities pioneer with ~$26B in liquid alternatives, including its Market Neutral Income strategy. Quarterly Calamos Investment Team Outlooks, introduced by founder John Calamos Sr., gather each strategy team's view.",
         "notable_zh": "可转债投资先驱，流动性另类策略规模约 260 亿美元，包括市场中性收益策略。每季度发布由创始人 John Calamos Sr. 作序的《Calamos 投资团队展望》，汇集各策略团队观点。",
+    },
+    "aspect-capital": {
+        "founded": "1997", "aum": "~$10B", "hq": "London, UK",
+        "type_en": "Systematic Investment Manager / CTA", "type_zh": "系统化投资管理 / CTA",
+        "desc_zh": "伦敦系统化投资管理公司，1997 年由 Anthony Todd、Martin Lueck 等前 AHL 成员创立，管理资产约 $10B。以多元化趋势跟踪（CTA）计划著称，另有非趋势、多策略、另类市场与动态商品等量化策略，覆盖全球期货与外汇市场。",
+        "notable_en": "Flagship Aspect Diversified Programme has traded since 1998; its Insight Series papers (Trend Following: Why? / How?, Principles of Trend Following) argue the structural case for trend as crisis alpha.",
+        "notable_zh": "旗舰 Aspect Diversified Programme 自 1998 年运行至今；Insight 系列论文（《Trend Following: Why? / How?》《Principles of Trend Following》）系统论证趋势跟踪作为危机阿尔法的结构性依据。",
     },
 }
 

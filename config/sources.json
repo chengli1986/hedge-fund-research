@@ -1500,6 +1500,28 @@
         "sort": "date_desc"
       },
       "listing_template_active": true
+    },
+    {
+      "id": "aspect-capital",
+      "strategy_tags": ["quant", "macro", "multi_asset"],
+      "name": "Aspect Capital",
+      "short_name": "Aspect",
+      "url": "https://www.aspectcapital.com/insight/",
+      "method": "ssr",
+      "frequency": "monthly",
+      "description": "London-based systematic investment manager (~$10B AUM) founded in 1997 by ex-AHL partners including Anthony Todd and Martin Lueck, best known for its diversified trend-following (CTA) programme. Runs quantitative trend, non-trend and multi-strategy programmes across futures and FX, including alternative-market and dynamic commodities strategies.",
+      "notable_authors": [],
+      "expected_hostname": "aspectcapital.com",
+      "listing_template": {
+        "type": "card_list",
+        "fetch": "requests",
+        "card": "a.insight-panel",
+        "link": "self",
+        "title": "h2",
+        "date": "span.meta",
+        "sort": "date_desc"
+      },
+      "listing_template_active": true
     }
   ]
 }
