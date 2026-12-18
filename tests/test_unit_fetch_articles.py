@@ -104,6 +104,12 @@ class TestParseDate:
         # covering all twelve avoids a second silent outage on a month we left out.
         assert parse_date("Jul. 3, 2026") == "2026-07-03"
 
+    # Aspect Capital (2026-12) writes "Nov. 30 2026": AP period, no comma.
+    def test_month_day_year_without_comma(self):
+        assert parse_date("Nov. 30 2026") == "2026-11-30"
+        assert parse_date("Sep. 30 2026") == "2026-09-30"
+        assert parse_date("March 18 2026") == "2026-03-18"
+
     def test_period_after_non_month_still_none(self):
         assert parse_date("Foo. 3, 2026") is None
 

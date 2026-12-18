@@ -407,6 +407,8 @@ def parse_date(date_str: str) -> Optional[str]:
     for fmt in [
         "%B %d, %Y",      # March 18, 2026
         "%b %d, %Y",      # Mar 18, 2026
+        "%B %d %Y",       # March 18 2026 (no comma)
+        "%b %d %Y",       # Mar 18 2026 / "Nov. 30 2026" (Aspect Capital, 2026-12)
         "%d %B %Y",       # 18 March 2026
         "%d %b %Y",       # 18 Mar 2026
         "%Y-%m-%d",        # 2026-03-18
