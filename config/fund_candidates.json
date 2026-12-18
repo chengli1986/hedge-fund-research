@@ -277,7 +277,7 @@
     "is_publicly_accessible": false,
     "has_article_index": false,
     "fit_score": 0.94,
-    "notes": "Free; Nov pieces deal-promo heavy, macro playbook ok",
+    "notes": "Free CMA/macro pieces, month-only dates, some marketing",
     "research_links": [
       {
         "url": "https://www.kkr.com/insights",
@@ -326,19 +326,19 @@
       "article_signals": 1
     },
     "screening_reason": "Insufficient article index signals",
-    "last_deep_analyzed_at": "2026-11-13T01:03:48.065273+00:00",
+    "last_deep_analyzed_at": "2026-12-18T01:03:48Z",
     "quality": "MEDIUM",
-    "topics": "private equity, infrastructure, macro, credit, asset allocation",
+    "topics": "private equity, infrastructure, macro, asset allocation",
     "strategy_tags": [
       "private_equity",
+      "real_assets",
       "macro",
-      "fixed_income",
-      "real_assets"
+      "multi_asset"
     ],
     "source": "manual",
     "inaccessible_reason": null,
     "promotion_notes": "Playwright/SSR fetcher written 2026-04-24 — ready for trial manager",
-    "quality_score": 0.6,
+    "quality_score": 0.7,
     "status_since": "2026-04-19T09:01:04.025696+08:00",
     "added_at": "2026-04-04"
   },
@@ -1790,8 +1790,10 @@
     "source": "manual",
     "status": "promoted",
     "strategy_tags": [
+      "multi_asset",
       "macro",
-      "multi_asset"
+      "equity",
+      "fixed_income"
     ],
     "official_domain": "www.im.natixis.com",
     "research_links": [
@@ -1887,7 +1889,7 @@
       }
     ],
     "discovery_method": "discover_fund_sites",
-    "notes": "Monthly Tactical Take podcast+text; undated listing",
+    "notes": "Monthly podcast transcripts, no dated index, model plugs",
     "last_discovered_at": "2026-05-02T09:03:53.598499+08:00",
     "is_publicly_accessible": true,
     "has_article_index": true,
@@ -1905,10 +1907,10 @@
     "screening_reason": "Research index detected",
     "fit_score": 0.85,
     "last_validated_at": "2026-05-03T09:00:33.191261+08:00",
-    "last_deep_analyzed_at": "2026-11-14T01:03:44Z",
+    "last_deep_analyzed_at": "2026-12-18T01:03:48Z",
     "quality": "MEDIUM",
-    "quality_score": 0.58,
-    "topics": "macro, multi-asset",
+    "quality_score": 0.55,
+    "topics": "multi-asset, macro, equities, fixed income",
     "status_since": "2026-05-03T09:00:33.191261+08:00",
     "added_at": "2026-05-02"
   },
@@ -2180,6 +2182,7 @@
     "strategy_tags": [
       "equity",
       "fixed_income",
+      "macro",
       "multi_asset"
     ],
     "rss_url": "https://www.janushenderson.com/feed/",
@@ -2189,10 +2192,10 @@
     "last_discovered_at": "2026-05-11T09:00:09.554318+08:00",
     "research_url": "https://www.janushenderson.com/en-us/investor/insights/",
     "quality": "MEDIUM",
-    "quality_score": 0.68,
-    "topics": "equity, fixed income, multi-asset, AI",
-    "notes": "3-4 free articles/week, data-backed, some marketing",
-    "last_deep_analyzed_at": "2026-11-14T01:03:44Z",
+    "quality_score": 0.6,
+    "topics": "equities, fixed income, macro, multi-asset",
+    "notes": "Dated index, 2-3 posts/wk, PM commentary, free",
+    "last_deep_analyzed_at": "2026-12-18T01:03:48Z",
     "promoted_at": "2026-05-12T10:19:29.746916+08:00",
     "status_since": "2026-05-11T09:00:09.554318+08:00",
     "added_at": "2026-05-10"
