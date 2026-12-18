@@ -5853,19 +5853,19 @@
     "name": "UBS Asset Management",
     "homepage_url": "https://www.ubs.com/global/en/assetmanagement.html",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "rejected",
     "strategy_tags": [
       "macro",
       "multi_asset",
       "private_equity"
     ],
     "added_at": "2026-11-18",
-    "status_since": "2026-11-26T09:04:14.028000+08:00",
+    "status_since": "2026-12-18T09:04:09.851635+08:00",
     "last_deep_analyzed_at": "2026-11-22T01:03:39Z",
     "quality": "MEDIUM",
     "quality_score": 0.55,
     "topics": "macro, alternatives, private markets, hedge funds",
-    "notes": "[auto-stall 2026-11-26] seed->inaccessible after 8d stuck Red Thread + HF bulletins; hub JS-loaded, no dated index",
+    "notes": "Auto-rejected 2026-12-18: fetcher-synthesis failed 3 times (>= 3 threshold). Original notes: [auto-stall 2026-11-26] seed->inaccessible after 8d stuck Red Thread + HF bulletins; hub JS-loaded, no dated index",
     "template_attempts": [
       {
         "at": "2026-11-28T18:03:22+00:00",
@@ -6563,14 +6563,101 @@
     "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.68)",
     "last_deep_analyzed_at": "2026-12-12T01:03:57Z",
     "synthesis_priority": true,
-    "synthesis_priority_set_at": "2026-12-18T09:04:01.576583+08:00"
+    "synthesis_priority_set_at": "2026-12-18T09:04:01.576583+08:00",
+    "template_attempts": [
+      {
+        "at": "2026-12-18T01:04:26+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "requests",
+          "card": "a.insight-panel",
+          "link": "self",
+          "title": "h2",
+          "date": "span.meta",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.aspectcapital.com/insight/",
+        "ok": true,
+        "rows": 10,
+        "dated": 0,
+        "problems": [],
+        "sample": [
+          {
+            "title": "HedgeNordic CTA Round Table 2026",
+            "url": "https://www.aspectcapital.com/insight/hedgenordic-cta-round-table-2026/",
+            "date": null
+          },
+          {
+            "title": "Rethinking Diversification in a World Where Bonds May No Longer …",
+            "url": "https://www.aspectcapital.com/insight/rethinking-diversification-in-a-world-where-bonds-may-no-longer-be-enough/",
+            "date": null
+          },
+          {
+            "title": "Principles of Trend Following: Facts or Fiction",
+            "url": "https://www.aspectcapital.com/insight/principles-of-trend-following-facts-or-fiction/",
+            "date": null
+          }
+        ]
+      },
+      {
+        "at": "2026-12-18T01:05:11+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "requests",
+          "card": "a.insight-panel",
+          "link": "self",
+          "title": "h2",
+          "date": "span.meta",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.aspectcapital.com/insight/",
+        "ok": true,
+        "rows": 10,
+        "dated": 10,
+        "problems": [],
+        "sample": [
+          {
+            "title": "HedgeNordic CTA Round Table 2026",
+            "url": "https://www.aspectcapital.com/insight/hedgenordic-cta-round-table-2026/",
+            "date": "2026-11-30"
+          },
+          {
+            "title": "Rethinking Diversification in a World Where Bonds May No Longer …",
+            "url": "https://www.aspectcapital.com/insight/rethinking-diversification-in-a-world-where-bonds-may-no-longer-be-enough/",
+            "date": "2026-11-10"
+          },
+          {
+            "title": "Principles of Trend Following: Facts or Fiction",
+            "url": "https://www.aspectcapital.com/insight/principles-of-trend-following-facts-or-fiction/",
+            "date": "2026-10-12"
+          }
+        ]
+      }
+    ],
+    "listing_template": {
+      "type": "card_list",
+      "fetch": "requests",
+      "card": "a.insight-panel",
+      "link": "self",
+      "title": "h2",
+      "date": "span.meta",
+      "sort": "date_desc"
+    },
+    "listing_url": "https://www.aspectcapital.com/insight/",
+    "expected_hostname": "aspectcapital.com",
+    "synthesis_attempted_at": "2026-12-18T01:06:01.923072+00:00",
+    "synthesis_outcome": "success",
+    "promoted_at": "2026-12-18T01:06:01.923072+00:00",
+    "promoted_reason": "fetcher_synthesis_success (trial-PASS shortcut)"
   },
   {
     "id": "tcw",
     "name": "TCW",
     "homepage_url": "https://www.tcw.com",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "visitable",
     "strategy_tags": [
       "fixed_income",
       "private_credit",
@@ -6650,7 +6737,7 @@
         "path": "Insights/2026/2026-11-06-Bloomberg-Intelligence-Podcast-AUDIO"
       }
     ],
-    "status_since": "2026-12-14T09:03:05.687491+08:00",
+    "status_since": "2026-12-18T09:06:01.923094+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-13T09:04:18.080668+08:00",
     "added_at": "2026-12-13",
@@ -6674,7 +6761,59 @@
     "quality_score": 0.65,
     "topics": "rates, securitized credit, asset-backed finance, AI",
     "notes": "RECOMMEND: ~weekly credit/rates research, free",
-    "last_deep_analyzed_at": "2026-12-14T01:04:29Z"
+    "last_deep_analyzed_at": "2026-12-14T01:04:29Z",
+    "template_attempts": [
+      {
+        "at": "2026-12-18T01:05:41+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "playwright",
+          "wait_selector": "article span.tabular-nums",
+          "card": "article:has(span.tabular-nums)",
+          "link": "a.hover\\:underline",
+          "date": "span.tabular-nums",
+          "path_prefix": "/insights/",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.tcw.com/insights?facetName=format&facetValue=Article",
+        "ok": true,
+        "rows": 6,
+        "dated": 6,
+        "problems": [],
+        "sample": [
+          {
+            "title": "ECB Flash",
+            "url": "https://www.tcw.com/insights/2026/2026-12-17-ecb-flash",
+            "date": "2026-12-17"
+          },
+          {
+            "title": "The AI Capex Cycle: Implications for Credit Markets and Fixed Income Investors",
+            "url": "https://www.tcw.com/insights/2026/2026-12-14-the-ai-capex-cycle",
+            "date": "2026-12-14"
+          },
+          {
+            "title": "FED FLASH: A Widely Anticipated Hike, a Less Certain Path Ahead",
+            "url": "https://www.tcw.com/insights/2026/2026-12-09-fed-flash",
+            "date": "2026-12-09"
+          }
+        ]
+      }
+    ],
+    "listing_template": {
+      "type": "card_list",
+      "fetch": "playwright",
+      "wait_selector": "article span.tabular-nums",
+      "card": "article:has(span.tabular-nums)",
+      "link": "a.hover\\:underline",
+      "date": "span.tabular-nums",
+      "path_prefix": "/insights/",
+      "sort": "date_desc"
+    },
+    "listing_url": "https://www.tcw.com/insights?facetName=format&facetValue=Article",
+    "expected_hostname": "tcw.com",
+    "synthesis_attempted_at": "2026-12-18T01:06:01.923072+00:00",
+    "synthesis_outcome": "success"
   },
   {
     "id": "quantica-capital",
