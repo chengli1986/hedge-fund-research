@@ -6820,7 +6820,7 @@
     "name": "Quantica Capital",
     "homepage_url": "https://quantica-capital.com",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "visitable",
     "strategy_tags": [
       "quant",
       "macro",
@@ -6835,7 +6835,7 @@
         "path": "en/publications"
       }
     ],
-    "status_since": "2026-12-16T09:03:07.098358+08:00",
+    "status_since": "2026-12-20T02:00:25.217411+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-15T09:04:27.493815+08:00",
     "added_at": "2026-12-15",
@@ -6859,6 +6859,58 @@
     "quality": "MEDIUM",
     "quality_score": 0.72,
     "topics": "trend following, CTA, managed futures, diversification",
-    "notes": "Quarterly CTA/trend research, free, real data"
+    "notes": "Quarterly CTA/trend research, free, real data",
+    "template_attempts": [
+      {
+        "at": "2026-12-19T18:00:18+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "requests",
+          "card": "a[href^=\"/en/publication/\"]",
+          "link": "self",
+          "title": "span.line-clamp-3",
+          "date": "span.hidden.lg\\:inline-block",
+          "path_prefix": "/en/publication/",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://quantica-capital.com/en/publications",
+        "ok": true,
+        "rows": 10,
+        "dated": 10,
+        "problems": [],
+        "sample": [
+          {
+            "title": "When Bonds Fall Short",
+            "url": "https://quantica-capital.com/en/publication/qi-2026Q4",
+            "date": "2026-11-18"
+          },
+          {
+            "title": "Paid for Presence",
+            "url": "https://quantica-capital.com/en/publication/qi-2026Q3",
+            "date": "2026-09-30"
+          },
+          {
+            "title": "Chasing Trends or Chasing Performance?",
+            "url": "https://quantica-capital.com/en/publication/qi-2026Q2",
+            "date": "2026-06-17"
+          }
+        ]
+      }
+    ],
+    "listing_template": {
+      "type": "card_list",
+      "fetch": "requests",
+      "card": "a[href^=\"/en/publication/\"]",
+      "link": "self",
+      "title": "span.line-clamp-3",
+      "date": "span.hidden.lg\\:inline-block",
+      "path_prefix": "/en/publication/",
+      "sort": "date_desc"
+    },
+    "listing_url": "https://quantica-capital.com/en/publications",
+    "expected_hostname": "quantica-capital.com",
+    "synthesis_attempted_at": "2026-12-19T18:00:25.217389+00:00",
+    "synthesis_outcome": "success"
   }
 ]
