@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 import requests
+import gmia_compliance  # installs the request guard under GMIA_COMPLIANT=1 (§4.2)
 import jsonl_store
 import playwright_nav
 from bs4 import BeautifulSoup
@@ -638,8 +639,9 @@ def _fetch_content_oaktree(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )
@@ -703,8 +705,9 @@ def _fetch_content_aqr(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )
@@ -873,8 +876,9 @@ def _fetch_content_cambridge(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )
@@ -908,8 +912,9 @@ def _fetch_content_wellington(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )
@@ -989,8 +994,9 @@ def _fetch_content_troweprice(article: dict) -> Optional[tuple[Path, str]]:
     for attempt in range(1, 3):
         try:
             with sync_playwright() as p:
-                browser = p.chromium.launch(headless=True)
-                context = browser.new_context(
+                browser = gmia_compliance.launch(p)
+                context = gmia_compliance.new_context(
+                    browser,
                     user_agent=HEADERS["User-Agent"],
                     viewport={"width": 1440, "height": 900},
                 )
@@ -1049,8 +1055,9 @@ def _fetch_content_pimco(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )
@@ -1084,8 +1091,9 @@ def _fetch_content_aberdeen(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )
@@ -1930,8 +1938,9 @@ def _fetch_content_capital_group(article: dict) -> Optional[tuple[Path, str]]:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
                 user_agent=HEADERS["User-Agent"],
                 viewport={"width": 1440, "height": 900},
             )

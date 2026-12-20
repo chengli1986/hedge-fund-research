@@ -41,11 +41,22 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote, urljoin, urlsplit
 
+import gmia_compliance
+
 log = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
 FORM_CONFIG = BASE_DIR / "config" / "msci_form.local.json"
 SESSION_STATE = BASE_DIR / "data" / "msci-session-state.json"
+# The Mac Mini runs each night from a fresh directory, so the reader's details,
+# the pause marker and the form lock live in one fixed place outside it
+# (TASKBOOK §8-3: ~/gmia-env/msci, readable by the user only).
+MSCI_DIR_ENV = "GMIA_MSCI_DIR"
+# One lock for the three entries that may fill the form -- stage 2, the health
+# probe, the content audit -- held from the pause check to the pause update
+# (TASKBOOK §4.8a). A process that cannot get it within this time skips the form.
+FORM_LOCK_NAME = "msci-form.lock"
+FORM_LOCK_WAIT_S = 120.0
 FORM_FIELDS = ("firstName", "lastName", "email", "Location", "State", "company", "Segment", "Interest")
 MIN_SUBMIT_INTERVAL = 30.0
 FORM_PAUSE_NAME = "msci-form-pause.json"   # next to the saved state
@@ -61,9 +72,17 @@ USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like G
 _last_submit = 0.0
 
 
+def _default_paths() -> tuple[Path, Path]:
+    """(form config, saved state) -- under $GMIA_MSCI_DIR when that is set."""
+    d = os.environ.get(MSCI_DIR_ENV)
+    if d:
+        return Path(d) / FORM_CONFIG.name, Path(d) / SESSION_STATE.name
+    return FORM_CONFIG, SESSION_STATE
+
+
 def load_form_config(path: Optional[Path] = None) -> Optional[dict]:
     """The reader's details, or None when the local file is missing or incomplete."""
-    path = path or FORM_CONFIG
+    path = path or _default_paths()[0]
     try:
         cfg = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -103,7 +122,11 @@ def _usable_state(state_path: Path) -> Optional[Path]:
 
 
 def _paused_until(marker: Path) -> Optional[str]:
-    """When the form pause ends, while one is in force."""
+    """When the form pause ends, while one is in force.
+
+    A marker that cannot be read counts as a pause: it may hold another
+    machine's or process's pause, and the form is not filled when the state
+    cannot be confirmed (TASKBOOK §4.8a)."""
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
         if datetime.fromisoformat(data["until"]) > datetime.now(timezone.utc):
@@ -111,11 +134,12 @@ def _paused_until(marker: Path) -> Optional[str]:
     except FileNotFoundError:
         pass
     except Exception as e:
-        log.warning("  MSCI gate: pause marker %s unreadable (%s); ignored", marker.name, e)
+        log.warning("  MSCI gate: pause marker %s unreadable (%s); form not filled", marker.name, e)
+        return f"unknown (unreadable marker: {type(e).__name__})"
     return None
 
 
-def _pause_form(marker: Path, reason: str) -> None:
+def _pause_form(marker: Path, reason: str) -> bool:
     now = datetime.now(timezone.utc)
     data = {"since": now.isoformat(timespec="seconds"),
             "until": (now + timedelta(hours=FORM_PAUSE_HOURS)).isoformat(timespec="seconds"),
@@ -126,8 +150,10 @@ def _pause_form(marker: Path, reason: str) -> None:
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(tmp, marker)
         log.warning("  MSCI gate: form paused until %s", data["until"])
+        return True
     except Exception as e:
         log.warning("  MSCI gate: cannot write pause marker %s: %s", marker, e)
+        return False
 
 
 def _with_saved_unlock(p, state: Path, pdf_url: str) -> Optional[bytes]:
@@ -217,10 +243,10 @@ def _open_form_and_submit(page, page_url: str, cfg: dict) -> Optional[str]:
 def _unlock_with_form(p, page_url: str, pdf_url: str, cfg: dict, state: Optional[Path],
                       state_path: Path) -> tuple[Optional[bytes], str]:
     """(the PDF, "") after filling the form, or (None, why)."""
-    browser = p.chromium.launch(headless=True)
+    browser = gmia_compliance.launch(p)
     try:
-        ctx = browser.new_context(user_agent=USER_AGENT, accept_downloads=True,
-                                  storage_state=str(state) if state else None)
+        ctx = gmia_compliance.new_context(browser, user_agent=USER_AGENT, accept_downloads=True,
+                                          storage_state=str(state) if state else None)
         ctx.set_default_timeout(FORM_STEP_TIMEOUT_MS)
         link = _open_form_and_submit(ctx.new_page(), page_url, cfg)
         if not link:
@@ -233,6 +259,9 @@ def _unlock_with_form(p, page_url: str, pdf_url: str, cfg: dict, state: Optional
         body = resp.body()
         # The form has been submitted and the PDF is in hand: a failed save
         # costs only the next unlock, so it must not cost this PDF (review 10-25).
+        # Compliance mode keeps no session between runs (§4.2).
+        if not gmia_compliance.use_saved_session():
+            return body, ""
         try:
             state_path.parent.mkdir(parents=True, exist_ok=True)
             ctx.storage_state(path=str(state_path))
@@ -251,29 +280,48 @@ def fetch_gated_pdf(page_url: str, pdf_url: str, *, config_path: Optional[Path] 
     cfg = load_form_config(config_path)
     if cfg is None:
         return None
-    state_path = state_path or SESSION_STATE
+    state_path = state_path or _default_paths()[1]
     marker = state_path.parent / FORM_PAUSE_NAME
+    import handoff_common
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            state = _usable_state(state_path)
+            state = _usable_state(state_path) if gmia_compliance.use_saved_session() else None
             if state:
                 body = _with_saved_unlock(p, state, pdf_url)
                 if body is not None:
                     return body
-            paused = _paused_until(marker)
-            if paused:
-                log.warning("  MSCI gate: form paused until %s; not filled", paused)
+            try:
+                lock = handoff_common.exclusive_lock(state_path.parent / FORM_LOCK_NAME,
+                                                     timeout=FORM_LOCK_WAIT_S)
+                lock.__enter__()
+            except (TimeoutError, OSError) as e:
+                log.warning("  MSCI gate: form lock not had (%s); not filled", e)
                 return None
-            body, why = _unlock_with_form(p, page_url, pdf_url, cfg, state, state_path)
+            try:
+                paused = _paused_until(marker)
+                if paused:
+                    log.warning("  MSCI gate: form paused until %s; not filled", paused)
+                    return None
+                # Claim before submitting: a process killed mid-form leaves a
+                # pause, never a silent gap another process could fill (§4.8a).
+                if not _pause_form(marker, "form submission in progress"):
+                    return None
+                try:
+                    body, why = _unlock_with_form(p, page_url, pdf_url, cfg, state, state_path)
+                except Exception as e:
+                    body, why = None, f"fallback failed: {type(e).__name__}: {e}"
+                if body is None:
+                    log.warning("  MSCI gate: %s (%s)", why, page_url)
+                    _pause_form(marker, why)
+                    return None
+                marker.unlink(missing_ok=True)
+                return body
+            finally:
+                lock.__exit__(None, None, None)
     except Exception as e:
-        body, why = None, f"fallback failed: {type(e).__name__}: {e}"
-    if body is None:
-        log.warning("  MSCI gate: %s (%s)", why, page_url)
-        _pause_form(marker, why)
+        log.warning("  MSCI gate: fallback failed: %s: %s (%s)", type(e).__name__, e, page_url)
         return None
-    marker.unlink(missing_ok=True)
-    return body
 
 
 # --- article pages behind the Akamai challenge (2026-12-17) -----------------
@@ -363,7 +411,7 @@ def fetch_article_page(url: str, *, total_timeout_s: float = ARTICLE_TOTAL_TIMEO
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = gmia_compliance.launch(p, headless=None)
             try:
                 page = browser.new_context().new_page()
                 page.on("response", lambda r: docs.append((r.status, r.url))

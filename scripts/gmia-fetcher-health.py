@@ -53,6 +53,9 @@ from pathlib import Path
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+import gmia_compliance  # noqa: E402  request guard under GMIA_COMPLIANT=1 (§4.2)
 SOURCES_FILE = BASE_DIR / "config" / "sources.json"
 CANDIDATES_FILE = BASE_DIR / "config" / "fund_candidates.json"
 TRIAL_STATE_FILE = BASE_DIR / "config" / "trial-state.json"
