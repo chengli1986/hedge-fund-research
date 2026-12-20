@@ -30,7 +30,8 @@
 | `entrypoints.json` | `config/entrypoints.json` |
 | `inspection_state.json` | `config/inspection_state.json`（有则带） |
 | `fund_candidates.json` | `config/fund_candidates.json`（有则带）：健康探针 `--include-validated` 读它；Mini 放到工作目录 `config/`，不用 git 版本 |
-| `ab-gate.jsonl` | `data/ab-gate.jsonl`（有则带）：A/B 闸门历史；Mini 每次跑前放到工作目录 `data/`，跑完只回传本次新追加的行，自己不长期保留历史 |
+| `ab-gate.jsonl` | `data/ab-gate.jsonl`（**总是带**，EC2 还没有时为空文件）：A/B 闸门历史；Mini 每次跑前放到工作目录 `data/`，跑完只回传本次新追加的行，自己不长期保留历史 |
+| `msci-form-pause.json` | `data/msci-form-pause.json`（有则带）：EC2 设下的 MSCI 表单暂停；Mini 若其 `until` 晚于本地标记就覆盖本地（§4.8a 继承对方未到期的暂停） |
 | `audit-baseline/*.txt` | 正文周审已接受基线 |
 | `content-manifest.json` | `{文件名: sha256}`，EC2 `content/*.txt` 全量清单 |
 | `pending-content.json` | EC2 判定的待抓正文 ID（仅提示，Mini 在 Stage 1/1b 后自行重算） |
