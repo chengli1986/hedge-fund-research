@@ -57,7 +57,7 @@ DEFAULT_CODE_REF = "origin/main"
 
 SNAPSHOT_KEEP = 7
 RUN_KEEP_DAYS = 3
-MAX_PUSHES = 7                   # nightly re-sends of one batch before it is parked
+MAX_PUSH_NIGHTS = 7              # nights EC2 answered without acknowledging, then parked
 CONTENT_CHUNK = 5000             # receiver limit for content-get
 FETCH_BUDGET_MIN = 32            # 03:45 + 32 min leaves 8 min before the 04:25 cut-off
 SKIPPED = 255                    # a stage that did not run (its predecessor failed)
@@ -71,8 +71,10 @@ CONTENT_NAME_RE = re.compile(r"\A[0-9a-f]{16}\.txt\Z")
 # Exit codes of the commands (and of the receipts they send).
 RC_OK, RC_STAGE, RC_CONFIG, RC_NO_SNAPSHOT, RC_PUSH, RC_NO_OUTPUT = 0, 1, 2, 3, 4, 5
 
-TASK_TIMEOUT_S = {"gmia-nightly-test": 900, "gmia-fetcher-health": 1500,
-                  "gmia-content-audit": 3600, "gmia-ab-gate": 3600}
+# EC2's cron-wrapper timeouts (ec2-health 12-20); the probe must be back before
+# EC2's 04:50 health page, 20 minutes after it starts.
+TASK_TIMEOUT_S = {"gmia-nightly-test": 450, "gmia-fetcher-health": 1080,
+                  "gmia-content-audit": 1200, "gmia-ab-gate": 600}
 
 
 class HandoffError(Exception):
@@ -337,9 +339,13 @@ def build_workdir(root: Path, snap: Path, sha: str, dest: Path, with_content: bo
     (code / "data").mkdir(exist_ok=True)
     (code / "logs").mkdir(exist_ok=True)
     shutil.copyfile(snap / "articles.jsonl", code / "data" / "articles.jsonl")
-    for name in ("sources.json", "entrypoints.json", "inspection_state.json"):
+    for name in ("sources.json", "entrypoints.json", "inspection_state.json", "fund_candidates.json"):
         if (snap / name).is_file():
             shutil.copyfile(snap / name, code / "config" / name)
+        elif name == "fund_candidates.json":
+            (code / "config" / name).unlink(missing_ok=True)    # never the repository's copy
+    if (snap / "ab-gate.jsonl").is_file():
+        shutil.copyfile(snap / "ab-gate.jsonl", code / "data" / "ab-gate.jsonl")
     base = snap / "audit-baseline"
     if base.is_dir():
         shutil.copytree(base, code / "logs" / "content-audit" / "baseline")
@@ -577,9 +583,13 @@ def seal_interrupted(root: Path) -> list[Path]:
         if info.get("status") == "preparing":
             shutil.rmtree(run, ignore_errors=True)       # nothing ran on it
             continue
-        if info.get("status") != "running":
+        # 'running': the run died. 'failed': its main batch reported a failed
+        # stage, which EC2 does not import that night (§4.3); what was saved
+        # per source goes in as recovery on the NEXT run, never the same night.
+        if info.get("status") not in ("running", "failed"):
             continue
-        log(f"run {run.name} was interrupted; sealing what it saved")
+        log(f"run {run.name} was {'interrupted' if info['status'] == 'running' else 'reported failed'};"
+            " sealing what it saved")
         path = seal_run(root, run, "recovery")
         _set_run(run, status="sealed", batch=path.name if path else None, sealed_at=hc.now_iso())
         if path:
@@ -594,18 +604,28 @@ def prune_runs(root: Path, now: float | None = None) -> None:
     cutoff = (now or time.time()) - RUN_KEEP_DAYS * 86400
     for run in runs.iterdir():
         info = hc.read_json(run / "run.json", default={}) or {}
-        if info.get("status") in ("built", "sealed") and run.stat().st_mtime < cutoff:
+        if info.get("status") in ("built", "sealed") and (run / "run.json").stat().st_mtime < cutoff:
             shutil.rmtree(run, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ push + acks
 
-def _bump(root: Path, key: str) -> int:
-    path = root / "state" / "push-counts.json"
-    counts = hc.read_json(path, default={}) or {}
-    counts[key] = counts.get(key, 0) + 1
-    hc.write_json(path, counts)
-    return counts[key]
+def _answered_nights(root: Path, bid: str, add: bool) -> int:
+    """How many BJT dates EC2 answered a send of `bid` without acknowledging it.
+    Only answered sends count: a night EC2 cannot be reached costs nothing."""
+    path = root / "state" / "push-nights.json"
+    nights = hc.read_json(path, default={}) or {}
+    days = set(nights.get(bid, []))
+    if add:
+        days.add(hc.business_date())
+        nights[bid] = sorted(days)
+        hc.write_json(path, nights)
+    return len(days)
+
+
+def _reached(rc: int) -> bool:
+    """Did the forced command answer (0 or 1), as opposed to ssh failing (255) or a timeout?"""
+    return rc in (0, 1)
 
 
 def apply_acks(ch, root: Path) -> None:
@@ -633,15 +653,17 @@ def push_batches(ch, root: Path) -> bool:
     ok = True
     for b in sorted((p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name)),
                     key=lambda p: (hc.snapshot_key(hc.BATCH_ID_RE.match(p.name).group(1)), p.name)):
-        if _bump(root, b.name) > MAX_PUSHES:
+        if _answered_nights(root, b.name, add=False) >= MAX_PUSH_NIGHTS:
             parked = root / "outbox-parked"
             parked.mkdir(exist_ok=True)
             b.rename(parked / b.name)
-            log(f"batch {b.name}: sent {MAX_PUSHES} times without an ack; parked")
+            log(f"batch {b.name}: EC2 answered on {MAX_PUSH_NIGHTS} nights without an ack; parked")
             ok = False
             continue
         rc, out = ch.call(f"batch-put {b.name}", tar_dir(b), timeout=1800)
         last = _last_line(out)
+        if _reached(rc):
+            _answered_nights(root, b.name, add=True)
         if last.startswith("ACK imported") or last.startswith("ACK disabled"):
             shutil.rmtree(b)
             log(f"batch {b.name}: {last}; local copy removed")
@@ -666,7 +688,7 @@ def push_reports(ch, root: Path) -> bool:
             last = _last_line(out)
             if rc == 0 and last.startswith("OK"):
                 shutil.rmtree(r)
-            elif last.startswith("REFUSED"):
+            elif _reached(rc) and last.startswith("REFUSED"):
                 # A refused report is fixed and sent under a new run id (§5); keep it for a look.
                 dest = root / "reports-refused" / task_dir.name
                 dest.mkdir(parents=True, exist_ok=True)
@@ -800,8 +822,9 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
             stages.update(stage1b=SKIPPED, stage2=SKIPPED)
             _set_run(run, stages=stages)
         path = seal_run(root, run, "main")
-        _set_run(run, status="built", batch=path.name if path else None)
-        if stages.get("stage1") != 0 or stages.get("stage2") != 0:
+        failed = stages.get("stage1") != 0 or stages.get("stage2") != 0
+        _set_run(run, status="failed" if failed else "built", batch=path.name if path else None)
+        if failed:
             rc = RC_STAGE
     except _Done as d:
         rc = d.rc
@@ -819,7 +842,8 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
 
 
 def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_content: bool = False,
-             py: str = sys.executable, prepare=None, extra_env: dict | None = None) -> int:
+             py: str = sys.executable, prepare=None, extra_env: dict | None = None,
+             needs: tuple[str, ...] = ()) -> int:
     """One T9 task: a scratch copy of the code at GMIA_CODE_REF with the newest
     snapshot's data, the command, the receipt with its attachments, a push."""
     started_at, run_id = hc.now_iso(), fresh_run_id(root, task)
@@ -836,6 +860,9 @@ def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_conte
             if local is None:
                 raise HandoffError("no snapshot at all") from None
             sid, snap, manifest = local
+        missing = [n for n in needs if not (snap / n).is_file()]
+        if missing:
+            raise HandoffError(f"snapshot {sid} lacks {missing}; EC2's copy is the only one used")
         if with_content:
             sync_mirror(ch, root, snap)
         sha = code_sha(root)
@@ -882,7 +909,7 @@ def cmd_health(root: Path, ch, py: str = sys.executable) -> int:
     return run_task(root, ch, "gmia-fetcher-health",
                     lambda code, out: ["scripts/gmia-fetcher-health.py", "--site-only", str(out),
                                        "--include-validated"],
-                    attach, py=py)
+                    attach, py=py, needs=("fund_candidates.json",))
 
 
 def cmd_content_audit(root: Path, ch, accept: list[str] | None = None,
@@ -909,14 +936,13 @@ def cmd_content_audit(root: Path, ch, accept: list[str] | None = None,
 
 
 def cmd_ab_gate(root: Path, ch, py: str = sys.executable) -> int:
-    history = root / "state" / "ab-gate.jsonl"
+    """EC2's data/ab-gate.jsonl (from the snapshot) is the history; only the
+    lines this run appends go back, and EC2 appends them (one writer)."""
     seen = {"lines": 0}
 
     def prepare(code):
-        dest = code / "data" / "ab-gate.jsonl"
-        if history.is_file():
-            shutil.copyfile(history, dest)
-            seen["lines"] = len(history.read_text(encoding="utf-8").splitlines())
+        p = code / "data" / "ab-gate.jsonl"
+        seen["lines"] = len(p.read_text(encoding="utf-8").splitlines())
 
     def attach(code, out):
         p = code / "data" / "ab-gate.jsonl"
@@ -925,12 +951,10 @@ def cmd_ab_gate(root: Path, ch, py: str = sys.executable) -> int:
             return None
         new = out / "ab-gate.jsonl"
         new.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        history.parent.mkdir(parents=True, exist_ok=True)
-        with history.open("a", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
         return {"ab-gate.jsonl": new}
-    return run_task(root, ch, "gmia-ab-gate", lambda code, out: ["scripts/compare_fetchers.py", "--all"],
-                    attach, py=py, prepare=prepare)
+    return run_task(root, ch, "gmia-ab-gate",
+                    lambda code, out: ["scripts/compare_fetchers.py", "--all", "--recheck"],
+                    attach, py=py, prepare=prepare, needs=("ab-gate.jsonl",))
 
 
 COMMANDS = ("fetch", "nightly-test", "health", "content-audit", "ab-gate", "push")

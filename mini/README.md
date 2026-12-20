@@ -37,17 +37,40 @@ Aqua`; the Mini logs in automatically).
 Before step 5, the first real check: a launchd job that opens a headful
 Chromium on about:blank (TASKBOOK §2 lists it as unverified).
 
+## Which code runs
+
+- The launcher (`mini_handoff.py` itself, which holds the batch format) runs
+  from the work tree of `~/gmia-mini/repo`. `git fetch` does not move it:
+  updating the launcher is a deliberate `git pull` there, with the user's OK.
+- The stages and tasks run `git archive` of `GMIA_CODE_REF`. Default
+  `origin/main`; during the shadow trial, before this branch is merged, set
+  it to `origin/feat/mini-handoff-mini` in the plists.
+- `config/sources.json`, `config/fund_candidates.json`, `data/articles.jsonl`,
+  `data/ab-gate.jsonl` always come from EC2's snapshot; a task whose file is
+  missing from the snapshot stops instead of using the repository's copy.
+
+## Known limits
+
+- Stage 2 (`fetch_content.py`) rewrites the store once, at the end. A night
+  cut at the 32-minute budget therefore sends stage 1's new rows but none of
+  stage 2's bodies; the files it wrote stay in the run directory unused and
+  the articles are fetched again the next night.
+- Compliance mode keeps no MSCI session, so each gated paper is a form
+  submission (with the 72-hour pause after any failure, shared by stage 2,
+  the health probe and the content audit).
+
 ## Working tree (`~/gmia-mini`)
 
 `snapshots/` verified EC2 snapshots · `content-mirror/` EC2's content/ ·
 `runs/<snapshot>/` one fetch run (kept 3 days after it is sealed) ·
-`outbox/` batches until EC2 acknowledges them (re-sent nightly, parked after 7
-tries in `outbox-parked/`) · `reports/` receipts until EC2 answers OK
-(refused ones go to `reports-refused/`) · `state/` locks, A/B history ·
+`outbox/` batches until EC2 acknowledges them (re-sent every run; parked in
+`outbox-parked/` after EC2 answered on 7 nights without acknowledging) · `reports/` receipts until EC2 answers OK
+(refused ones go to `reports-refused/`) · `state/` locks, push counts ·
 `logs/` one log per run.
 
-A run that dies (power cut, reboot) is left `running`; the next `fetch`
-first seals what it saved into a `recovery` batch.
+A run that dies (power cut, reboot) is left `running`, and a run whose stage
+1 or 2 failed is marked `failed` (EC2 skips that night's main batch, §4.3).
+The next `fetch` first seals what either saved into a `recovery` batch.
 
 ## Rollback
 

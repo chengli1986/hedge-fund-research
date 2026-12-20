@@ -89,11 +89,11 @@ STUBS = {
             if r["id"] in plan.get("fail", []):
                 r.update(content_status="failed", content_attempts=r.get("content_attempts", 0) + 1)
                 open("logs/content-failures.jsonl", "a").write(json.dumps({"id": r["id"]}) + "\\n")
-        open(p, "w").write("".join(json.dumps(r) + "\\n" for r in rows))
-        if plan.get("hang"):
+        if plan.get("hang"):      # killed before the one rewrite at the end, as fetch_content would be
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
             open(os.environ["STUB_PLAN"] + ".child", "w").write(str(child.pid))
             time.sleep(120)
+        open(p, "w").write("".join(json.dumps(r) + "\\n" for r in rows))
         sys.exit(plan.get("stage2_rc", 0))
     """,
     "scripts/gmia-fetcher-health.py": """
@@ -167,6 +167,20 @@ def _plan(plan: Path, **kw):
 def _new_row():
     return row(N, url=NEW_URL, title="A new piece", date="2026-12-20",
                date_raw="Dec 20, 2026", fetched_at="2026-12-21T03:50:00+08:00")
+
+
+def add_to_snapshot(root, sid, name, data: bytes):
+    """A file EC2's export will carry (ec2-health 12-20: fund_candidates.json, ab-gate.jsonl)."""
+    d = root / "outbox" / "snapshots" / sid
+    d.chmod(0o755)
+    (d / name).write_bytes(data)
+    m = json.loads((d / "manifest.json").read_text())
+    m["files"][name] = {"sha256": hc.sha256_bytes(data), "bytes": len(data)}
+    for f in ("manifest.json", "READY"):
+        (d / f).chmod(0o644)
+    mbytes = (json.dumps(m, sort_keys=True, indent=1) + "\n").encode()
+    (d / "manifest.json").write_bytes(mbytes)
+    (d / "READY").write_text(hc.sha256_bytes(mbytes) + "\n")
 
 
 def _receipt(root, task):
@@ -255,6 +269,28 @@ def test_the_deadline_kills_the_stage_and_its_browser(mini):
         os.kill(child, 0)                         # the grandchild went with the group
     rec, _ = _receipt(root, "gmia-fetch")
     assert rec["timed_out"] is True and rec["exit_code"] != 0
+    sid = next(iter((mroot / "runs").iterdir())).name
+    batch = hi.load_batch(root / "inbox" / "incoming" / f"B-{sid}-main-01")
+    assert batch.manifest["stage_status"]["stage2"] == mh.TIMED_OUT
+    # stage 2 wrote A's file but died before saving the store: A is not sent
+    assert A not in {r["id"] for r in batch.results}
+    assert not any(n.startswith("content/") for n in batch.manifest["files"])
+
+
+def test_a_failed_night_goes_in_as_recovery_on_the_next_run_only(mini):
+    base, root, mroot, ch, plan = mini
+    sid1 = issue(root, base, day="20261221")
+    _plan(plan, new=[_new_row()], ok=[A], stage2_rc=1)
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_STAGE
+    incoming = root / "inbox" / "incoming"
+    assert not (incoming / f"B-{sid1}-recovery-01").exists()    # not the same night
+    hi.run_import(root, base_dir=base, today="20261221")         # main: disabled
+    sid2 = issue(root, base, day="20261222")
+    _plan(plan)
+    mh.cmd_fetch(mroot, ch)
+    rec = hi.load_batch(incoming / f"B-{sid1}-recovery-01")
+    assert {r["id"] for r in rec.results} == {A, N}
+    assert (incoming / f"B-{sid2}-main-01").is_dir()
 
 
 def test_an_interrupted_run_is_sealed_as_recovery_next_night(mini, monkeypatch):
@@ -328,7 +364,8 @@ def test_the_mirror_follows_ec2s_content_manifest(mini):
 
 def test_health_sends_the_site_probe(mini):
     base, root, mroot, ch, plan = mini
-    issue(root, base)
+    sid = issue(root, base)
+    add_to_snapshot(root, sid, "fund_candidates.json", b'{"candidates": []}')
     assert mh.cmd_health(mroot, ch) == mh.RC_OK
     rec, d = _receipt(root, "gmia-fetcher-health")
     assert rec["exit_code"] == 0
@@ -336,14 +373,27 @@ def test_health_sends_the_site_probe(mini):
     assert not any((mroot / "tasks" / "gmia-fetcher-health").iterdir())   # scratch removed
 
 
-def test_ab_gate_sends_only_tonights_lines_and_keeps_history(mini):
+def test_health_without_ec2s_candidates_stops(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)                              # no fund_candidates.json in it
+    assert mh.cmd_health(mroot, ch) == mh.RC_CONFIG
+    assert _receipt(root, "gmia-fetcher-health")[0]["exit_code"] == mh.RC_CONFIG
+
+
+def test_ab_gate_reads_ec2s_history_and_sends_only_its_own_lines(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    add_to_snapshot(root, sid, "ab-gate.jsonl", b'{"site_down": ["src-a"]}\n{"site_down": []}\n')
+    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_OK
+    _, d = _receipt(root, "gmia-ab-gate")
+    assert (d / "ab-gate.jsonl").read_text().splitlines() == ['{"agree": true}']
+    assert not (mroot / "state" / "ab-gate.jsonl").exists()      # no history of its own
+
+
+def test_ab_gate_without_ec2s_history_stops(mini):
     base, root, mroot, ch, plan = mini
     issue(root, base)
-    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_OK
-    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_OK
-    runs = sorted((root / "inbox" / "reports" / "gmia-ab-gate").iterdir())
-    assert [len((r / "ab-gate.jsonl").read_text().splitlines()) for r in runs] == [1, 1]
-    assert len((mroot / "state" / "ab-gate.jsonl").read_text().splitlines()) == 2
+    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_CONFIG
 
 
 def test_content_audit_report_and_accept(mini):
@@ -400,3 +450,37 @@ def test_launchd_times_are_the_taskbooks_in_vancouver_time(label):
     env = pl["EnvironmentVariables"]
     assert env["GMIA_COMPLIANT"] == "1" and env["GMIA_HEADFUL"] == "1" and env["GMIA_RUN_ENV"] == "mini"
     assert pl["LimitLoadToSessionType"] == "Aqua"
+
+
+# ------------------------------------------------------------------ re-sending
+
+class DownChannel(LocalChannel):
+    """EC2 unreachable: ssh exits 255 with no answer."""
+
+    def call(self, command, data=b"", timeout=0):
+        self.calls.append(command)
+        return 255, b""
+
+
+def test_nights_ec2_cannot_be_reached_never_park_a_batch(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    mh.cmd_fetch(mroot, ch)
+    bid = f"B-{sid}-main-01"
+    down = DownChannel(root, base)
+    for _ in range(3 * mh.MAX_PUSH_NIGHTS):
+        assert mh.push_all(down, mroot) is False
+    assert (mroot / "outbox" / bid).is_dir()
+
+
+def test_a_batch_ec2_keeps_not_acknowledging_is_parked_after_seven_nights(mini, monkeypatch):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    mh.cmd_fetch(mroot, ch)
+    bid = f"B-{sid}-main-01"
+    days = iter(f"202612{d:02d}" for d in range(21, 40))
+    monkeypatch.setattr(hc, "business_date", lambda now=None: next(days))
+    for _ in range(mh.MAX_PUSH_NIGHTS):          # answered "OK, waiting" each night, never acked
+        mh.push_all(ch, mroot)
+    assert (mroot / "outbox" / bid).is_dir() is False
+    assert (mroot / "outbox-parked" / bid).is_dir()

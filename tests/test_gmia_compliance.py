@@ -204,15 +204,32 @@ _DIRECT = [
 _ALLOWED = {("msci_gate.py", "req = p.request.new_context(storage_state=str(state), user_agent=USER_AGENT)")}
 
 
+def _without_comments(text: str) -> str:
+    return "\n".join(line.split("#", 1)[0] for line in text.splitlines())
+
+
+def find_direct_calls(rel: str, text: str) -> list[str]:
+    """Calls that skip gmia_compliance, also when the arguments start on the next line."""
+    code = _without_comments(text)
+    lines = text.splitlines()
+    bad = []
+    for rx, why in _DIRECT:
+        for m in rx.finditer(code):
+            n = code.count("\n", 0, m.start())
+            if (rel, lines[n].strip()) not in _ALLOWED:
+                bad.append(f"{rel}:{n + 1}: {why}: {lines[n].strip()}")
+    return bad
+
+
 @pytest.mark.parametrize("rel", COVERED)
 def test_no_direct_identity_call(rel):
-    bad = []
-    for n, line in enumerate((ROOT / rel).read_text(encoding="utf-8").splitlines(), 1):
-        code = line.split("#", 1)[0]
-        for rx, why in _DIRECT:
-            if rx.search(code) and (rel, line.strip()) not in _ALLOWED:
-                bad.append(f"{rel}:{n}: {why}: {line.strip()}")
+    bad = find_direct_calls(rel, (ROOT / rel).read_text(encoding="utf-8"))
     assert not bad, "\n".join(bad)
+
+
+def test_the_static_check_sees_a_multiline_call():
+    text = "ctx = browser.new_context(\n    user_agent=UA,\n)\npage = browser.new_context().new_page()\n"
+    assert len(find_direct_calls("x.py", text)) == 1
 
 
 # ------------------------------------------------------------------ MSCI form (§4.8a)

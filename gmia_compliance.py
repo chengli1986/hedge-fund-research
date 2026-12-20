@@ -89,7 +89,7 @@ def attestation_allowed(name: str) -> bool:
 
 
 def _install_request_guard() -> None:
-    """Strip identity headers and unapproved cookies from every requests call.
+    """Strip identity headers and unapproved code-supplied cookies from every requests call.
 
     One choke point (requests.Session.request, which requests.get/post use too)
     instead of editing some forty call sites: a header dict added later cannot
@@ -114,9 +114,8 @@ def _install_request_guard() -> None:
             kwargs["headers"] = headers(kwargs["headers"])
         if kwargs.get("cookies"):
             kwargs["cookies"] = cookies(kwargs["cookies"])
-        for c in list(self.cookies):
-            if c.name not in APPROVED_COOKIES:
-                self.cookies.clear(c.domain, c.path, c.name)
+        # Cookies a site set itself on an earlier response stay: a default
+        # client sends them back, so they are not injected.
         return orig(self, method, url, *args, **kwargs)
 
     request._gmia_guard = True
