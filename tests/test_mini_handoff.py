@@ -631,3 +631,71 @@ def test_a_failed_accept_sends_no_old_baseline(mini, monkeypatch):
     rec, d = _receipt(root, "gmia-content-audit")
     assert rec["exit_code"] != mh.RC_OK
     assert not (d / "baseline" / f"{B}.txt").exists()
+
+
+def test_an_expired_ec2_pause_never_overwrites_a_claim(tmp_path):
+    """review r3-01"""
+    snap, msci = tmp_path / "snap", tmp_path / "msci"
+    snap.mkdir(); msci.mkdir()
+    (snap / "msci-form-pause.json").write_text(json.dumps({"until": "2020-01-01T00:00:00+00:00"}))
+    claim = json.dumps({"until": "2099-01-01T00:00:00+00:00", "reason": "form submission in progress"})
+    (msci / "msci-form-pause.json").write_text(claim)
+    env = {"GMIA_MSCI_DIR": str(msci), "GMIA_MSCI_FORM": "1"}
+    mh.inherit_msci_pause(snap, env)
+    assert (msci / "msci-form-pause.json").read_text() == claim
+    (msci / "msci-form-pause.json").unlink()      # read as absent, then claimed by another task:
+    mh.inherit_msci_pause(snap, env)              # an expired marker is never written at all
+    assert not (msci / "msci-form-pause.json").exists()
+
+
+def test_a_pause_that_cannot_be_applied_means_no_form_not_no_run(tmp_path):
+    """review r3-02: a naive time, an unwritable directory"""
+    snap = tmp_path / "snap"
+    snap.mkdir()
+    (snap / "msci-form-pause.json").write_text(json.dumps({"until": "2099-01-01T00:00:00"}))
+    msci = tmp_path / "msci"
+    msci.mkdir()
+    (msci / "msci-form-pause.json").write_text(json.dumps({"until": "2098-01-01T00:00:00+00:00"}))
+    env = {"GMIA_MSCI_DIR": str(msci), "GMIA_MSCI_FORM": "1"}
+    mh.inherit_msci_pause(snap, env)                       # naive vs aware: no TypeError
+    assert "2099" in (msci / "msci-form-pause.json").read_text()
+    ro = tmp_path / "ro"
+    ro.mkdir()
+    ro.chmod(0o500)
+    try:
+        env = {"GMIA_MSCI_DIR": str(ro / "msci"), "GMIA_MSCI_FORM": "1"}
+        mh.inherit_msci_pause(snap, env)
+        assert env["GMIA_MSCI_FORM"] == "0"
+    finally:
+        ro.chmod(0o700)
+
+
+def test_tonights_batch_and_receipts_go_before_a_bounded_backlog(tmp_path, monkeypatch):
+    """review r3-03: one shared budget for every older batch, receipts first"""
+    clock = [1000.0]
+    monkeypatch.setattr(mh.time, "monotonic", lambda: clock[0])
+    root = tmp_path / "mini"
+    names = [f"B-S2026122{d}-01-main-01" for d in (1, 2, 3, 4)]
+    for n in names:
+        (root / "outbox" / n).mkdir(parents=True)
+    ch = SlowChannel(clock)
+    calls = []
+    real = ch.call
+    ch.call = lambda c, data=b"", timeout=0: (calls.append(c), real(c, data, timeout))[1]
+    monkeypatch.setattr(mh, "push_reports", lambda ch_, root_: calls.append("reports") or True)
+    mh.push_all(ch, root, first=root / "outbox" / names[-1])
+    puts = [c for c in calls if c.startswith("batch-put") or c == "reports"]
+    assert puts[0] == f"batch-put {names[-1]}" and puts[1] == "reports"
+    backlog = [t for n, t in ch.puts[1:]]
+    assert sum(min(200, t) for t in backlog) <= mh.BACKLOG_BUDGET_S
+
+
+def test_accept_takes_article_ids_only(mini, tmp_path):
+    """review r3-04"""
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep")
+    assert mh.cmd_content_audit(mroot, ch, accept=[str(tmp_path / "victim")]) == mh.RC_CONFIG
+    assert mh.cmd_content_audit(mroot, ch, accept=["../../victim"]) == mh.RC_CONFIG
+    assert victim.read_text() == "keep"

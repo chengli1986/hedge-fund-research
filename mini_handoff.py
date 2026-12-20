@@ -455,33 +455,43 @@ MSCI_PAUSE_NAME = "msci-form-pause.json"     # msci_gate.FORM_PAUSE_NAME
 
 def inherit_msci_pause(snap: Path, env: dict) -> None:
     """EC2's unexpired MSCI pause becomes the Mini's (§4.8a, HANDOFF_CONTRACT §2):
-    copied over the local marker when it ends later; one that cannot be read
-    is a pause here too. Raises when the marker cannot be written, so the run
-    stops instead of filling the form without it."""
+    copied over the local marker when it ends later, under the form lock (so a
+    concurrent claim is never overwritten, r3-01); one that cannot be read is a
+    pause here too. When this cannot be done the run goes on without the form
+    (GMIA_MSCI_FORM=0 in `env`), never with it and never stopped (r3-02)."""
     src = snap / MSCI_PAUSE_NAME
     if not src.is_file():
         return
-    local = Path(env["GMIA_MSCI_DIR"]) / MSCI_PAUSE_NAME
-    data = src.read_bytes()
+    now = datetime.now(timezone.utc)
 
-    def until(raw: bytes):
-        return datetime.fromisoformat(json.loads(raw)["until"])
+    def until(raw: bytes) -> datetime:
+        u = datetime.fromisoformat(json.loads(raw)["until"])
+        return u if u.tzinfo else u.replace(tzinfo=timezone.utc)
 
     try:
-        theirs = until(data)
-    except Exception:  # noqa: BLE001 -- unreadable: a pause, never a go-ahead
-        now = datetime.now(timezone.utc)
-        data = json.dumps({"since": now.isoformat(timespec="seconds"),
-                           "until": (now + timedelta(hours=72)).isoformat(timespec="seconds"),
-                           "reason": "EC2's pause marker could not be read"}).encode()
-        theirs = until(data)
-    try:
-        mine = until(local.read_bytes()) if local.is_file() else None
-    except Exception:  # noqa: BLE001 -- an unreadable local marker already blocks the form
-        return
-    if mine is None or theirs > mine:
-        hc.write_atomic(local, data)
-        log(f"MSCI form pause inherited from EC2 (until {theirs.isoformat()})")
+        data = src.read_bytes()
+        try:
+            theirs = until(data)
+        except Exception:  # noqa: BLE001 -- unreadable: a pause, never a go-ahead
+            data = json.dumps({"since": now.isoformat(timespec="seconds"),
+                               "until": (now + timedelta(hours=72)).isoformat(timespec="seconds"),
+                               "reason": "EC2's pause marker could not be read"}).encode()
+            theirs = until(data)
+        if theirs <= now:
+            return
+        msci = Path(env["GMIA_MSCI_DIR"])
+        with hc.exclusive_lock(msci / "msci-form.lock", timeout=150):   # msci_gate.FORM_LOCK_NAME
+            local = msci / MSCI_PAUSE_NAME
+            try:
+                mine = until(local.read_bytes()) if local.is_file() else None
+            except Exception:  # noqa: BLE001 -- an unreadable local marker already blocks the form
+                return
+            if mine is None or theirs > mine:
+                hc.write_atomic(local, data)
+                log(f"MSCI form pause inherited from EC2 (until {theirs.isoformat()})")
+    except Exception as exc:  # noqa: BLE001
+        env["GMIA_MSCI_FORM"] = "0"
+        log(f"MSCI pause from EC2 not applied ({type(exc).__name__}: {exc}); no form this run")
 
 
 def run_stage(argv: list[str], cwd: Path, env: dict, deadline: float, log_path: Path,
@@ -830,14 +840,17 @@ def push_batches(ch, root: Path, skip: frozenset = frozenset()) -> bool:
     outbox = root / "outbox"
     if not outbox.is_dir():
         return True
-    batches = [p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name) and p.name not in skip]
+    batches = [p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name)]
     if not batches:
         return True
     key = lambda p: hc.snapshot_key(hc.BATCH_ID_RE.match(p.name).group(1))  # noqa: E731
     newest = max(key(p) for p in batches)
     tries = hc.read_json(root / "state" / "push-last.json", default={}) or {}
-    first = sorted(p for p in batches if key(p) == newest)
-    rest = sorted((p for p in batches if key(p) != newest), key=lambda p: tries.get(p.name, 0.0))
+    # The newest snapshot's batches have a budget of their own only when no
+    # caller has sent tonight's already (r3-03); everything else shares one.
+    first = [] if skip else sorted(p for p in batches if key(p) == newest)
+    rest = sorted((p for p in batches if p not in first and p.name not in skip),
+                  key=lambda p: tries.get(p.name, 0.0))
     ok = all([push_batch(ch, root, b, BATCH_PUT_TIMEOUT_S) for b in first])
     end = time.monotonic() + BACKLOG_BUDGET_S
     for b in rest:
@@ -882,18 +895,18 @@ def push_all(ch, root: Path, first: Path | None = None) -> bool:
     ok = True
     if first is not None:
         ok = push_batch(ch, root, first, BATCH_PUT_TIMEOUT_S)
+    try:        # receipts before the backlog: the health page reads them at 04:50 (r3-03)
+        with hc.exclusive_lock(root / "state" / "reports.lock", timeout=120):
+            ok = push_reports(ch, root) and ok
+    except TimeoutError:
+        log("another process is sending receipts; left to it")
+        ok = False
     try:
         with hc.exclusive_lock(root / "state" / "push.lock", timeout=60):
             apply_acks(ch, root)
             ok = push_batches(ch, root, frozenset({first.name}) if first else frozenset()) and ok
     except TimeoutError:
         log("another process is sending the backlog; left to it")
-        ok = False
-    try:
-        with hc.exclusive_lock(root / "state" / "reports.lock", timeout=120):
-            ok = push_reports(ch, root) and ok
-    except TimeoutError:
-        log("another process is sending receipts; left to it")
         ok = False
     return ok
 
@@ -1104,6 +1117,10 @@ def cmd_health(root: Path, ch, py: str = sys.executable) -> int:
 def cmd_content_audit(root: Path, ch, accept: list[str] | None = None,
                       py: str = sys.executable) -> int:
     before: dict[str, str] = {}
+    bad = [a for a in accept or [] if not hc.ARTICLE_ID_RE.fullmatch(a)]
+    if bad:
+        log(f"content-audit --accept: not article ids: {bad}")
+        return RC_CONFIG
 
     def prepare(code):
         b = code / "logs" / "content-audit" / "baseline"
