@@ -59,7 +59,7 @@ SNAPSHOT_KEEP = 7
 RUN_KEEP_DAYS = 3
 WARN_PUSH_NIGHTS = 3             # nights EC2 answered without acknowledging: logged loudly
 BATCH_PUT_TIMEOUT_S = 300
-BACKLOG_BUDGET_S = 300           # older batches get what is left of this after tonight's
+BACKLOG_BUDGET_S = 300           # all older batches together, per push
 CONTENT_CHUNK = 5000             # receiver limit for content-get
 FETCH_BUDGET_MIN = 32            # 03:45 + 32 min leaves 8 min before the 04:25 cut-off
 SKIPPED = 255                    # a stage that did not run (its predecessor failed)
@@ -380,8 +380,9 @@ def stage_env(root: Path, purpose: str) -> dict:
     shadow trial EC2 still runs production and is the one machine that
     submits (§4.8a)."""
     env = dict(os.environ)
+    form = "0" if os.environ.get("GMIA_MSCI_FORM") == "0" or purpose != "live" else "1"
     env.update({"GMIA_COMPLIANT": "1", "GMIA_RUN_ENV": "mini", "PYTHONDONTWRITEBYTECODE": "1",
-                "GMIA_MSCI_FORM": "1" if purpose == "live" else "0"})
+                "GMIA_MSCI_FORM": form})
     env.setdefault("GMIA_HEADFUL", "1")
     env.setdefault("GMIA_MSCI_DIR", str(Path.home() / "gmia-env" / "msci"))
     return env
@@ -434,13 +435,77 @@ def kill_tree(p: subprocess.Popen) -> None:
         tree = [x for x in tree if _alive(x)] + _descendants(p.pid)
 
 
+def kill_marked(marker: str) -> int:
+    """Kill every process whose command line names `marker` (a stage's own
+    TMPDIR: Playwright puts each browser profile there, so a Chromium that was
+    reparented away from the stage's tree is still found, review r2-02)."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, text=True).stdout
+    me, n = os.getpid(), 0
+    for line in out.splitlines():
+        pid_s, _, args = line.strip().partition(" ")
+        if marker in args and pid_s.isdigit() and int(pid_s) != me:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(int(pid_s), signal.SIGKILL)
+                n += 1
+    return n
+
+
+MSCI_PAUSE_NAME = "msci-form-pause.json"     # msci_gate.FORM_PAUSE_NAME
+
+
+def inherit_msci_pause(snap: Path, env: dict) -> None:
+    """EC2's unexpired MSCI pause becomes the Mini's (§4.8a, HANDOFF_CONTRACT §2):
+    copied over the local marker when it ends later; one that cannot be read
+    is a pause here too. Raises when the marker cannot be written, so the run
+    stops instead of filling the form without it."""
+    src = snap / MSCI_PAUSE_NAME
+    if not src.is_file():
+        return
+    local = Path(env["GMIA_MSCI_DIR"]) / MSCI_PAUSE_NAME
+    data = src.read_bytes()
+
+    def until(raw: bytes):
+        return datetime.fromisoformat(json.loads(raw)["until"])
+
+    try:
+        theirs = until(data)
+    except Exception:  # noqa: BLE001 -- unreadable: a pause, never a go-ahead
+        now = datetime.now(timezone.utc)
+        data = json.dumps({"since": now.isoformat(timespec="seconds"),
+                           "until": (now + timedelta(hours=72)).isoformat(timespec="seconds"),
+                           "reason": "EC2's pause marker could not be read"}).encode()
+        theirs = until(data)
+    try:
+        mine = until(local.read_bytes()) if local.is_file() else None
+    except Exception:  # noqa: BLE001 -- an unreadable local marker already blocks the form
+        return
+    if mine is None or theirs > mine:
+        hc.write_atomic(local, data)
+        log(f"MSCI form pause inherited from EC2 (until {theirs.isoformat()})")
+
+
 def run_stage(argv: list[str], cwd: Path, env: dict, deadline: float, log_path: Path,
               stdout_path: Path | None = None) -> tuple[int, bool]:
     """(exit code, timed out). At the deadline the stage, its process group and
-    every descendant are killed before anything is sealed (r1-06)."""
+    every descendant are killed (r1-06); after any end, whatever still runs from
+    the stage's private TMPDIR is killed too (r2-02), before anything is sealed."""
     left = deadline - time.time()
     if left <= 0:
         return TIMED_OUT, True
+    tmpdir = Path(cwd).parent / "tmp" / f"{Path(argv[1] if len(argv) > 1 else argv[0]).stem}-{os.getpid()}-{time.time_ns()}"
+    tmpdir.mkdir(parents=True, exist_ok=True)
+    env = {**env, "TMPDIR": str(tmpdir) + "/"}
+    try:
+        return _run_stage(argv, cwd, env, left, log_path, stdout_path)
+    finally:
+        killed = kill_marked(str(tmpdir))
+        if killed:
+            with open(log_path, "ab") as lf:
+                lf.write(f"=== killed {killed} leftover process(es) of the stage\n".encode())
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _run_stage(argv, cwd, env, left, log_path, stdout_path) -> tuple[int, bool]:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with open(log_path, "ab") as lf, \
             (open(stdout_path, "wb") if stdout_path else contextlib.nullcontext(lf)) as so:
@@ -724,38 +789,63 @@ def apply_acks(ch, root: Path) -> None:
             log(f"batch {bid}: EC2 says {status}; local copy removed")
 
 
-def push_batches(ch, root: Path) -> bool:
-    """Send every unacknowledged batch, the newest snapshot first so a backlog
-    never holds back tonight's (r1-10); EC2 imports them in snapshot order
-    whatever order they arrive in. Every batch is re-sent on every run until
-    EC2 says imported or disabled (HANDOFF_CONTRACT §4). True when all went through."""
+def push_batch(ch, root: Path, b: Path, timeout: float) -> bool:
+    """Send one batch; True when EC2 took it (OK) or decided it (ACK)."""
+    try:
+        with hc.exclusive_lock(root / "state" / "locks" / f"{b.name}.lock"):
+            if not b.is_dir():
+                return True                      # acknowledged meanwhile
+            last_try = root / "state" / "push-last.json"
+            tries = hc.read_json(last_try, default={}) or {}
+            tries[b.name] = time.time()
+            hc.write_json(last_try, tries)
+            nights = _answered_nights(root, b.name, add=False)
+            if nights >= WARN_PUSH_NIGHTS:
+                log(f"WARN batch {b.name}: EC2 has answered on {nights} nights without importing it")
+            rc, out = ch.call(f"batch-put {b.name}", tar_dir(b), timeout=timeout)
+            last = _last_line(out)
+            if _reached(rc):
+                _answered_nights(root, b.name, add=True)
+            if last.startswith("ACK imported") or last.startswith("ACK disabled"):
+                shutil.rmtree(b)
+                log(f"batch {b.name}: {last}; local copy removed")
+                return True
+            if rc == 0 and last.startswith("OK"):
+                log(f"batch {b.name}: {last}")
+                return True
+            log(f"batch {b.name}: not taken (exit {rc}: {last[:200]}); kept for the next run")
+            return False
+    except TimeoutError:
+        log(f"batch {b.name}: being sent by another process")
+        return False
+
+
+def push_batches(ch, root: Path, skip: frozenset = frozenset()) -> bool:
+    """Every unacknowledged batch is re-sent on every run until EC2 says
+    imported or disabled (HANDOFF_CONTRACT §4). The newest snapshot's batches
+    go first; the rest take turns, least recently tried first, inside one
+    shared budget, so no batch is starved (r2-03) and the backlog never holds
+    a push past BACKLOG_BUDGET_S (r2-04). EC2 imports in snapshot order
+    whatever order batches arrive in. True when all went through."""
     outbox = root / "outbox"
     if not outbox.is_dir():
         return True
-    ok = True
-    started = time.monotonic()
-    for i, b in enumerate(sorted((p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name)),
-                                 key=lambda p: (hc.snapshot_key(hc.BATCH_ID_RE.match(p.name).group(1)),
-                                                p.name), reverse=True)):
-        if i and time.monotonic() - started > BACKLOG_BUDGET_S:
-            log(f"batch {b.name}: backlog budget spent; sent on the next run")
-            ok = False
-            continue
-        nights = _answered_nights(root, b.name, add=False)
-        if nights >= WARN_PUSH_NIGHTS:
-            log(f"WARN batch {b.name}: EC2 has answered on {nights} nights without importing it")
-        rc, out = ch.call(f"batch-put {b.name}", tar_dir(b), timeout=BATCH_PUT_TIMEOUT_S)
-        last = _last_line(out)
-        if _reached(rc):
-            _answered_nights(root, b.name, add=True)
-        if last.startswith("ACK imported") or last.startswith("ACK disabled"):
-            shutil.rmtree(b)
-            log(f"batch {b.name}: {last}; local copy removed")
-        elif rc == 0 and last.startswith("OK"):
-            log(f"batch {b.name}: {last}")
-        else:
-            ok = False
-            log(f"batch {b.name}: not taken (exit {rc}: {last[:200]}); kept for the next run")
+    batches = [p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name) and p.name not in skip]
+    if not batches:
+        return True
+    key = lambda p: hc.snapshot_key(hc.BATCH_ID_RE.match(p.name).group(1))  # noqa: E731
+    newest = max(key(p) for p in batches)
+    tries = hc.read_json(root / "state" / "push-last.json", default={}) or {}
+    first = sorted(p for p in batches if key(p) == newest)
+    rest = sorted((p for p in batches if key(p) != newest), key=lambda p: tries.get(p.name, 0.0))
+    ok = all([push_batch(ch, root, b, BATCH_PUT_TIMEOUT_S) for b in first])
+    end = time.monotonic() + BACKLOG_BUDGET_S
+    for b in rest:
+        left = end - time.monotonic()
+        if left < 30:
+            log(f"backlog budget spent; {b.name} and later wait for the next run")
+            return False
+        ok = push_batch(ch, root, b, min(BATCH_PUT_TIMEOUT_S, left)) and ok
     return ok
 
 
@@ -785,16 +875,27 @@ def push_reports(ch, root: Path) -> bool:
     return ok
 
 
-def push_all(ch, root: Path) -> bool:
+def push_all(ch, root: Path, first: Path | None = None) -> bool:
+    """Tonight's batch (`first`) straight away, outside the shared lock, so
+    another task's push can never hold it past 04:25 (r2-04); then acks and
+    the backlog; then receipts, under a lock of their own."""
+    ok = True
+    if first is not None:
+        ok = push_batch(ch, root, first, BATCH_PUT_TIMEOUT_S)
     try:
-        with hc.exclusive_lock(root / "state" / "push.lock", timeout=BATCH_PUT_TIMEOUT_S + BACKLOG_BUDGET_S):
+        with hc.exclusive_lock(root / "state" / "push.lock", timeout=60):
             apply_acks(ch, root)
-            a = push_batches(ch, root)
-            b = push_reports(ch, root)
-            return a and b
+            ok = push_batches(ch, root, frozenset({first.name}) if first else frozenset()) and ok
     except TimeoutError:
-        log("another push is still running; skipped")
-        return False
+        log("another process is sending the backlog; left to it")
+        ok = False
+    try:
+        with hc.exclusive_lock(root / "state" / "reports.lock", timeout=120):
+            ok = push_reports(ch, root) and ok
+    except TimeoutError:
+        log("another process is sending receipts; left to it")
+        ok = False
+    return ok
 
 
 # ------------------------------------------------------------------ receipts
@@ -846,6 +947,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
     deadline = t0 + budget_min * 60
     sha, manifest, timed_out = "", None, False
     rc = RC_OK
+    tonight: Path | None = None
     try:
         _require_compliance()
         seal_interrupted(root)
@@ -872,6 +974,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
         shutil.copyfile(snap / "articles.jsonl", run / "base.jsonl")
         info = _set_run(run, status="running")
         env = stage_env(root, manifest["purpose"])
+        inherit_msci_pause(snap, env)
         logp = root / "logs" / f"gmia-fetch-{run_id}.log"
         stages = {}
 
@@ -910,6 +1013,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
         _set_run(run, status="failed" if failed else "built", batch=path.name if path else None)
         if failed:
             rc = RC_STAGE
+        tonight = path
     except _Done as d:
         rc = d.rc
     except HandoffError as exc:
@@ -920,7 +1024,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
         rc = RC_STAGE
     purpose, epoch = _purpose_epoch(manifest)
     write_report(root, "gmia-fetch", run_id, started_at, rc, timed_out, sha, purpose, epoch, {})
-    if not push_all(ch, root) and rc == RC_OK:
+    if not push_all(ch, root, first=tonight) and rc == RC_OK:
         rc = RC_PUSH
     return rc
 
@@ -957,6 +1061,7 @@ def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_conte
             prepare(code)
         deadline = time.time() + TASK_TIMEOUT_S[task]
         env = {**stage_env(root, manifest["purpose"]), **(extra_env or {})}
+        inherit_msci_pause(snap, env)
         rc, timed_out = run_stage([py, *argv_for(code, out)], code, env, deadline,
                                   root / "logs" / f"{task}-{run_id}.log")
         attachments = attachments_for(code, out)
@@ -1002,6 +1107,8 @@ def cmd_content_audit(root: Path, ch, accept: list[str] | None = None,
 
     def prepare(code):
         b = code / "logs" / "content-audit" / "baseline"
+        for aid in accept or []:        # a failed accept must not send the old one (r2-06)
+            (b / f"{aid}.txt").unlink(missing_ok=True)
         before.update({p.name: hc.sha256_file(p) for p in b.glob("*.txt")} if b.is_dir() else {})
 
     def argv(code, out):

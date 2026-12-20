@@ -139,6 +139,17 @@ def _install_request_guard() -> None:
     request._gmia_guard = True
     requests.Session.request = request
 
+    # A redirect is re-sent inside requests with the first request's headers:
+    # the approved Referer must not follow it to another host (review r2-01).
+    orig_rebuild = requests.Session.rebuild_auth
+
+    def rebuild_auth(self, prepared_request, response):
+        orig_rebuild(self, prepared_request, response)
+        if "Referer" in prepared_request.headers and not _referer_approved(prepared_request.url):
+            del prepared_request.headers["Referer"]
+
+    requests.Session.rebuild_auth = rebuild_auth
+
 
 # ------------------------------------------------------------------ Playwright
 

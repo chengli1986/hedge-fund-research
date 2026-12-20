@@ -64,8 +64,8 @@ Chromium on about:blank (TASKBOOK §2 lists it as unverified).
 
 `snapshots/` verified EC2 snapshots · `content-mirror/` EC2's content/ ·
 `runs/<snapshot>/` one fetch run (kept 3 days after it is sealed) ·
-`outbox/` batches until EC2 acknowledges them (re-sent every run; parked in
-`outbox-parked/` after EC2 answered on 7 nights without acknowledging) · `reports/` receipts until EC2 answers OK
+`outbox/` batches until EC2 acknowledges them (re-sent on every run, never
+given up; a WARN line once EC2 has answered on 3 nights without importing one) · `reports/` receipts until EC2 answers OK
 (refused ones go to `reports-refused/`) · `state/` locks, push counts ·
 `logs/` one log per run.
 

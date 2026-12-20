@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import io
 import json
+from datetime import datetime, timezone
+import contextlib
 import os
 import subprocess
 import sys
@@ -89,6 +91,11 @@ STUBS = {
             if r["id"] in plan.get("fail", []):
                 r.update(content_status="failed", content_attempts=r.get("content_attempts", 0) + 1)
                 open("logs/content-failures.jsonl", "a").write(json.dumps({"id": r["id"]}) + "\\n")
+        if plan.get("orphan"):    # a browser left behind, reparented once the stage exits
+            child = subprocess.Popen([sys.executable, "-c", "import time, sys; time.sleep(120)",
+                                      "--user-data-dir=" + os.environ["TMPDIR"] + "profile"],
+                                     start_new_session=True)
+            open(os.environ["STUB_PLAN"] + ".child", "w").write(str(child.pid))
         if plan.get("hang"):      # killed before the one rewrite at the end, as fetch_content would be
             # its own process group, as the Chromium Playwright starts is (review r1-06)
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
@@ -112,6 +119,8 @@ STUBS = {
     "scripts/content_audit.py": """
         import json, os, sys
         out = sys.argv[sys.argv.index("--report-dir") + 1]
+        if "--accept" in sys.argv and os.environ.get("STUB_ACCEPT_FAILS"):
+            sys.exit(1)
         if "--accept" in sys.argv:
             b = "logs/content-audit/baseline"
             os.makedirs(b, exist_ok=True)
@@ -509,3 +518,102 @@ def test_a_torn_ledger_line_does_not_sink_the_batch(mini):
     batch = hi.load_batch(root / "inbox" / "incoming" / f"B-{sid}-main-01")
     lines = (batch.path / "side" / "content-failures.jsonl").read_text().splitlines()
     assert lines == [json.dumps({"id": A})]
+
+
+def test_a_browser_left_behind_by_a_finished_stage_is_killed(mini):
+    """Reparented away from the stage's tree, found by the stage's TMPDIR (r2-02)."""
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    _plan(plan, ok=[A], orphan=True)
+    mh.cmd_fetch(mroot, ch)
+    pid = int(Path(str(plan) + ".child").read_text())
+    for _ in range(50):
+        if not mh._alive(pid):
+            break
+        time.sleep(0.1)
+    with contextlib.suppress(ChildProcessError):
+        os.waitpid(pid, os.WNOHANG)
+    assert not mh._alive(pid) or _zombie(pid)
+
+
+def _zombie(pid):
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return out.strip().startswith("Z") or not out.strip()
+
+
+def test_ec2s_msci_pause_is_inherited(mini, tmp_path):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    later = {"since": "2026-12-20T00:00:00+00:00", "until": "2099-01-01T00:00:00+00:00",
+             "reason": "EC2's form failed"}
+    add_to_snapshot(root, sid, "msci-form-pause.json", json.dumps(later).encode())
+    mh.cmd_fetch(mroot, ch)
+    local = tmp_path / "msci" / "msci-form-pause.json"
+    assert json.loads(local.read_text())["until"] == later["until"]
+
+
+def test_an_unreadable_ec2_msci_pause_is_a_pause(mini, tmp_path):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    add_to_snapshot(root, sid, "msci-form-pause.json", b"{torn")
+    mh.cmd_fetch(mroot, ch)
+    local = json.loads((tmp_path / "msci" / "msci-form-pause.json").read_text())
+    assert datetime.fromisoformat(local["until"]) > datetime.now(timezone.utc)
+
+
+def test_an_explicit_no_form_survives_a_live_snapshot(monkeypatch, tmp_path):
+    monkeypatch.setenv("GMIA_MSCI_FORM", "0")
+    assert mh.stage_env(tmp_path, "live")["GMIA_MSCI_FORM"] == "0"
+    monkeypatch.delenv("GMIA_MSCI_FORM")
+    assert mh.stage_env(tmp_path, "live")["GMIA_MSCI_FORM"] == "1"
+    assert mh.stage_env(tmp_path, "shadow")["GMIA_MSCI_FORM"] == "0"
+
+
+class SlowChannel:
+    """Every batch-put takes 200 s of a fake clock and is refused."""
+
+    def __init__(self, clock):
+        self.clock, self.puts = clock, []
+
+    def call(self, command, data=b"", timeout=0):
+        if command.startswith("batch-put"):
+            self.puts.append((command.split()[1], timeout))
+            self.clock[0] += min(200, timeout)          # a stalled upload ends at its timeout
+            return 1, b"REFUSED busy\n"
+        return 0, b""
+
+
+def test_the_backlog_takes_turns_within_its_budget(tmp_path, monkeypatch):
+    """No old batch starves (r2-03); no push overruns the budget (r2-04)."""
+    clock = [1000.0]
+    monkeypatch.setattr(mh.time, "monotonic", lambda: clock[0])
+    ticks = iter(range(10**6))
+    monkeypatch.setattr(mh.time, "time", lambda: 1e9 + next(ticks))
+    root = tmp_path / "mini"
+    names = [f"B-S2026122{d}-01-main-01" for d in (1, 2, 3, 4)]
+    for n in names:
+        (root / "outbox" / n).mkdir(parents=True)
+    ch = SlowChannel(clock)
+    tried = set()
+    for _ in range(3):
+        ch.puts.clear()
+        mh.push_batches(ch, root)
+        assert ch.puts[0][0] == names[-1]                    # tonight's first
+        backlog_from = clock[0] - sum(min(200, t) for _, t in ch.puts[1:])
+        assert clock[0] - backlog_from <= mh.BACKLOG_BUDGET_S
+        tried.update(n for n, _ in ch.puts[1:])
+    assert tried == set(names[:-1])
+
+
+def test_a_failed_accept_sends_no_old_baseline(mini, monkeypatch):
+    """review r2-06"""
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    (root / "outbox" / "snapshots" / sid).chmod(0o755)
+    (root / "outbox" / "snapshots" / sid / "audit-baseline").mkdir(exist_ok=True)
+    add_to_snapshot(root, sid, f"audit-baseline/{B}.txt", b"old baseline")
+    monkeypatch.setenv("STUB_ACCEPT_FAILS", "1")
+    mh.cmd_content_audit(mroot, ch, accept=[B])
+    rec, d = _receipt(root, "gmia-content-audit")
+    assert rec["exit_code"] != mh.RC_OK
+    assert not (d / "baseline" / f"{B}.txt").exists()

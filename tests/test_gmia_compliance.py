@@ -333,3 +333,36 @@ def test_msci_shadow_trial_never_submits_on_the_mini(tmp_path, monkeypatch, on):
     _fake_playwright(monkeypatch, Resp(status=403), PDF, Resp(), calls)
     assert msci_gate.fetch_gated_pdf(PAGE, PDF) is None
     assert ("form",) not in calls
+
+
+_REDIRECT_PROBE = r"""
+import json, requests
+from requests.adapters import HTTPAdapter
+from requests.models import Response
+sent = []
+def send(self, req, **kw):
+    sent.append({"url": req.url, "h": dict(req.headers)})
+    r = Response(); r.request = req; r.url = req.url; r._content = b""
+    if "gmo.com" in req.url:
+        r.status_code = 302; r.headers["Location"] = "https://cdn.example.net/x"
+    else:
+        r.status_code = 200
+    return r
+HTTPAdapter.send = send
+import gmia_compliance
+requests.get("https://www.gmo.com/api/x", headers={"Referer": "https://www.gmo.com/"}, timeout=5)
+print(json.dumps(sent))
+"""
+
+
+def test_on_the_gmo_referer_does_not_follow_a_redirect():
+    """review r2-01"""
+    import json
+    env = dict(os.environ, GMIA_COMPLIANT="1")
+    out = subprocess.run([sys.executable, "-c", _REDIRECT_PROBE], cwd=ROOT, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    first, second = json.loads(out.stdout.strip().splitlines()[-1])
+    assert first["h"].get("Referer") == "https://www.gmo.com/"
+    assert second["url"] == "https://cdn.example.net/x"
+    assert "Referer" not in second["h"]
