@@ -560,7 +560,7 @@ def first_due(since: datetime, sched: tuple) -> datetime:
 
 
 def receipt_problems(receipts: dict[str, list[dict]], now: datetime,
-                     since: Optional[datetime] = None) -> list[dict]:
+                     since: Optional[datetime] = None, label: str = "mini") -> list[dict]:
     """Verdicts for the Mini's tasks from their newest receipt (§4.7):
     none within the task's gap -> STALE; a non-zero exit or a timeout -> BAIL.
     Only runs that are due are judged: a gap that has not elapsed is OK.
@@ -574,29 +574,30 @@ def receipt_problems(receipts: dict[str, list[dict]], now: datetime,
         if last is None and since is not None:
             due = first_due(since, MINI_SCHEDULE_BJT[task])
             if now < due + timedelta(hours=FIRST_RUN_GRACE_HOURS):
-                out.append(_verdict(f"mini:{task}", OK, "not due yet since the switch to live"))
+                out.append(_verdict(f"{label}:{task}", OK, "not due yet since the switch to live"))
             else:
-                out.append(_verdict(f"mini:{task}", STALE,
+                out.append(_verdict(f"{label}:{task}", STALE,
                                     f"first run since the switch, due {due.isoformat()}, "
-                                    "sent no receipt", key=f"mini:{task}:first"))
+                                    "sent no receipt", key=f"{label}:{task}:first"))
             continue
         status, age = classify_staleness(now, ref, gap)
         if status == STALE:
-            out.append(_verdict(f"mini:{task}", STALE,
+            out.append(_verdict(f"{label}:{task}", STALE,
                                 "no receipt on record" if age is None
                                 else f"last receipt {age:.1f}d ago (>{gap:g}d)", age))
             continue
         if last.get("exit_code") != 0 or last.get("timed_out"):
-            out.append(_verdict(f"mini:{task}", BAIL,
+            out.append(_verdict(f"{label}:{task}", BAIL,
                                 f"run {last.get('run_id')} exit={last.get('exit_code')} "
                                 f"timed_out={bool(last.get('timed_out'))}",
-                                key=f"mini:{task}:{last.get('run_id')}"))
+                                key=f"{label}:{task}:{last.get('run_id')}"))
         else:
-            out.append(_verdict(f"mini:{task}", OK, f"last receipt {age:.1f}d ago, exit 0", age))
+            out.append(_verdict(f"{label}:{task}", OK, f"last receipt {age:.1f}d ago, exit 0", age))
     return out
 
 
-def _read_receipts(root: Path, enable: Optional[dict] = None) -> dict[str, list[dict]]:
+def _read_receipts(root: Path, enable: Optional[dict] = None,
+                   shadow: bool = False) -> dict[str, list[dict]]:
     """Receipts by task; with `enable`, only those of the live epoch in force
     (shadow and old-epoch receipts neither satisfy nor fail the audit)."""
     hc = _handoff()
@@ -615,7 +616,17 @@ def _read_receipts(root: Path, enable: Optional[dict] = None) -> dict[str, list[
                 rec = {"run_id": run.name, "exit_code": None, "finished_at": "",
                        "detail": "receipt unreadable"}
             rec.setdefault("run_id", run.name)
-            if (enable is not None and rec.get("detail") != "receipt unreadable"
+            if shadow:
+                # The shadow trial's own receipts (SHADOW_MONITOR v1.0); compared
+                # in UTC so one offset or another cannot reorder them (sm4-04).
+                if rec.get("detail") != "receipt unreadable" and not (
+                        rec.get("purpose") == "shadow" and enable is not None
+                        and rec.get("epoch") == enable.get("epoch")):
+                    continue
+                fin = parse_iso(str(rec.get("finished_at", "")))
+                if fin is not None:
+                    rec["finished_at"] = fin.astimezone(timezone.utc).isoformat()
+            elif (enable is not None and rec.get("detail") != "receipt unreadable"
                     and not hc.receipt_is_current(rec, enable)):
                 continue
             out.setdefault(task, []).append(rec)
@@ -636,13 +647,20 @@ def missing_nights(nights: dict, today: Optional[str] = None,
 
 
 def check_handoff(now: datetime) -> list[dict]:
-    """Receipts of the Mini's tasks and nights without a batch; only when live."""
+    """Receipts of the Mini's tasks and nights without a batch when live; during
+    the shadow trial the receipts only (SHADOW_MONITOR v1.0, same rules)."""
     try:
         hc = _handoff()
         root = hc.handoff_root()
         enable = hc.load_enable(root)
     except Exception as exc:  # noqa: BLE001
         return [_verdict("handoff", BAIL, f"handoff state unreadable: {type(exc).__name__}: {exc}")]
+    if enable["mode"] == "shadow":
+        since = parse_iso(str(enable.get("changed_at", "")))
+        # The epoch is in the label, so a new shadow period's problem is not
+        # taken for a mailed one of the last (sm4-02).
+        return receipt_problems(_read_receipts(root, enable, shadow=True), now, since=since,
+                                label=f"mini(shadow e{enable.get('epoch')})")
     if enable["mode"] != "live":
         return []
     since = parse_iso(str(enable.get("changed_at", "")))
