@@ -16128,6 +16128,22 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-20": {
+          "accessible": true,
+          "article_count": 6,
+          "date_count": 6,
+          "newest_date": "2026-12-17",
+          "article_urls": [
+            "https://www.tcw.com/insights/2026/2026-12-17-ecb-flash",
+            "https://www.tcw.com/insights/2026/2026-12-14-the-ai-capex-cycle",
+            "https://www.tcw.com/insights/2026/2026-12-09-fed-flash",
+            "https://www.tcw.com/insights/2026/2026-12--07-tcw-steel-city-epic-piping-llc",
+            "https://www.tcw.com/insights/2026/2026-12-03-falling-ai-prices-good-for-trade",
+            "https://www.tcw.com/insights/2026/2026-11-21-abf-watersgetchoppy"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -16167,9 +16183,100 @@
           "js_only_checked": 2,
           "day": 1,
           "date": "2026-12-19"
+        },
+        {
+          "sampled": 1,
+          "articles": [
+            {
+              "url": "https://www.tcw.com/insights/2026/2026-11-21-abf-watersgetchoppy",
+              "relevance": 0.9,
+              "depth": 0.85,
+              "extractable": 0.75,
+              "overall": 0.85,
+              "notes": "Detailed consumer credit analysis segmenting household risk by income cohort, with data on delinquencies, labor market, spending patterns, and wealth disparities"
+            }
+          ],
+          "avg_score": 0.85,
+          "error": null,
+          "js_only_count": 2,
+          "js_only_checked": 2,
+          "day": 2,
+          "date": "2026-12-20"
+        }
+      ]
+    },
+    {
+      "id": "quantica-capital",
+      "name": "Quantica Capital",
+      "research_url": "https://quantica-capital.com/en/publications",
+      "homepage_url": "https://quantica-capital.com",
+      "fit_score": 0.85,
+      "quality": "MEDIUM",
+      "topics": "trend following, CTA, managed futures, diversification",
+      "start_date": "2026-12-20",
+      "end_date": null,
+      "daily_checks": {
+        "2026-12-20": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-11-18",
+          "article_urls": [
+            "https://quantica-capital.com/en/publication/qi-2026Q4",
+            "https://quantica-capital.com/en/publication/qi-2026Q3",
+            "https://quantica-capital.com/en/publication/qi-2026Q2",
+            "https://quantica-capital.com/en/publication/qi-2026Q1",
+            "https://quantica-capital.com/en/publication/qi-2025Q4",
+            "https://quantica-capital.com/en/publication/qi-2025Q3",
+            "https://quantica-capital.com/en/publication/qi-2025Q2",
+            "https://quantica-capital.com/en/publication/qi-2025Q1",
+            "https://quantica-capital.com/en/publication/qi-2024Q4",
+            "https://quantica-capital.com/en/publication/qi-2024Q3"
+          ],
+          "error": null,
+          "fetcher_used": true
+        }
+      },
+      "auto_decided": false,
+      "outcome": null,
+      "quality_samples": [
+        {
+          "sampled": 3,
+          "articles": [
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2026Q4",
+              "relevance": 0.95,
+              "depth": 0.85,
+              "extractable": 0.95,
+              "overall": 0.91,
+              "notes": "Quantitative analysis of Treasuries vs. trend-following as portfolio diversifiers across market regimes (2000-Q3 2026), with period-by-period performance comparison and institutional allocation implications."
+            },
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2026Q3",
+              "relevance": 0.95,
+              "depth": 0.9,
+              "extractable": 0.95,
+              "overall": 0.93,
+              "notes": "Fund-level analysis of 154 CTA funds showing 1.7% annual investor timing gap (29% of returns) driven by performance-chasing capital flows; strategic allocation governance recommendations."
+            },
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2026Q2",
+              "relevance": 0.95,
+              "depth": 0.8,
+              "extractable": 0.95,
+              "overall": 0.89,
+              "notes": "Empirical study (2000-May 2026) testing whether dynamic sector reallocation based on recent trend-following performance improves returns; finds predictability exists but fails to improve diversified portfolios due to correlation concentration."
+            }
+          ],
+          "avg_score": 0.91,
+          "error": null,
+          "js_only_count": 0,
+          "js_only_checked": 0,
+          "day": 1,
+          "date": "2026-12-20"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-19"
+  "last_summary_sent_date": "2026-12-20"
 }
