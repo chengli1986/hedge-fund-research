@@ -439,7 +439,7 @@ def kill_marked(marker: str) -> int:
     """Kill every process whose command line names `marker` (a stage's own
     TMPDIR: Playwright puts each browser profile there, so a Chromium that was
     reparented away from the stage's tree is still found, review r2-02)."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,args="], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,args="], capture_output=True, text=True).stdout
     me, n = os.getpid(), 0
     for line in out.splitlines():
         pid_s, _, args = line.strip().partition(" ")
