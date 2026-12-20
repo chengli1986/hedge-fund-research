@@ -1780,19 +1780,37 @@ def load_mini_probe(source_ids: list[str], root: Path | None = None, now: dateti
     base = root / "inbox" / "reports" / "gmia-fetcher-health"
     runs = sorted((p for p in base.iterdir() if hc.RUN_ID_RE.match(p.name)), reverse=True) \
         if base.is_dir() else []
-    if not runs:
-        raise MiniProbeMissing("no report received")
-    run = runs[0]
-    receipt = json.loads((run / "receipt.json").read_text(encoding="utf-8"))
+    enable = hc.load_enable(root)
+    # Only receipts of the live epoch in force count (T11 r1-17); an
+    # unreadable report is "no usable probe", so the library-side checks
+    # still run (T11 r1-18).
+    run = receipt = None
+    for cand in runs:
+        try:
+            rec = json.loads((cand / "receipt.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and hc.receipt_is_current(rec, enable):
+            run, receipt = cand, rec
+            break
+    if run is None:
+        raise MiniProbeMissing("no report of the live epoch received")
     if receipt.get("exit_code") != 0 or receipt.get("timed_out"):
         raise MiniProbeMissing(f"run {run.name} exit={receipt.get('exit_code')} "
                                f"timed_out={receipt.get('timed_out')}")
-    finished = datetime.fromisoformat(receipt["finished_at"])
-    age_h = ((now or datetime.now(timezone.utc)) - finished).total_seconds() / 3600
+    try:
+        finished = datetime.fromisoformat(receipt["finished_at"])
+        age_h = ((now or datetime.now(timezone.utc)) - finished).total_seconds() / 3600
+    except (KeyError, TypeError, ValueError):
+        raise MiniProbeMissing(f"run {run.name}: receipt has no usable finished_at") from None
     if age_h > MINI_PROBE_MAX_AGE_HOURS:
         raise MiniProbeMissing(f"newest report {run.name} is {age_h:.1f}h old")
-    data = json.loads((run / "site-probe.json").read_text(encoding="utf-8"))
-    per_source = data.get("per_source") or {}
+    try:
+        data = json.loads((run / "site-probe.json").read_text(encoding="utf-8"))
+        per_source = dict(data.get("per_source") or {})
+    except (OSError, ValueError, AttributeError) as exc:
+        raise MiniProbeMissing(f"run {run.name}: site-probe.json unusable: "
+                               f"{type(exc).__name__}") from None
     for sid in source_ids:
         per_source.setdefault(sid, {"status": "FAIL", "reason": "not probed by the Mini",
                                     "articles_count": 0, "content_chars": 0,

@@ -113,11 +113,15 @@ else
   # 0 = tonight's batch imported and the Mini's stages 1-2 were ok -> stage 3;
   # anything else alerts and skips stage 3, the same rule as a failed fetch
   # here (3 = no batch tonight, 4 = a batch rejected, 5 = the Mini reported a
-  # failed stage, 6 = handoff not live, 1 = import could not run). 3b, 4 and 5
-  # still run on what EC2 has.
+  # failed stage, 6 = handoff not live, 1 = import could not run; 7 = tonight
+  # is fine but a LATE batch was rejected: alert, stage 3 still runs). 3b, 4
+  # and 5 still run on what EC2 has.
   python3 handoff_import.py
   import_rc=$?
-  if [[ $import_rc -eq 0 ]]; then
+  if [[ $import_rc -eq 0 || $import_rc -eq 7 ]]; then
+    if [[ $import_rc -eq 7 ]]; then
+      failed_stages+=("Import:late-batch-rejected")
+    fi
     if ! python3 analyze_articles.py; then
       failed_stages+=("Stage3:analyze")
     fi

@@ -88,6 +88,9 @@ DONE            manifest.json 的 sha256（最后写）
 - 快照为影子或旧期号、或 EC2 不在 live → 确认 `disabled`，不导入；Mini 停止重推并清理。
 - 新 ID：EC2 在锁内用 Stage 1 同一套判重（`fetch_articles.classify_listing_article`）对最新库再判一次；判为重复就不入库；EC2 可能换一个最终 ID（正文路径随之改）。
 - 已存文章，每组：当前值＝base → 应用；当前值＝after → 已应用；当前值是之前导入写的 → 只有更好（ok > metadata_only > failed/permafail）或同级但快照更新才应用；其他（EC2 自己在快照后改过）→ 保留 EC2 值、记冲突。
+- 成功结果必须带正文（T11 r1-05/07）：`after.content_status` 为 `ok`/`metadata_only` 且与 `base` 不同，就必须附 `content/<id>.txt`，`content.sha256` 与 manifest 一致，否则整包 `rejected`。失败结果（failed/permafail）**不附**正文，可以原样带回 `base` 里的旧 `content_path`（Stage 3 判失败时不清路径）。
+- 结构不对（类型错、缺字段、side 文件不能解析、出现 manifest 以外的文件或 `content/`、`side/` 以外的路径）一律整包 `rejected`，不会挡住别的批次。
+- 当夜主批次 `stage_status` 里 stage1 或 stage2 非 0（§4.3）→ 不导入、确认 `disabled`、告警；同快照的 `recovery` 与更早快照的迟到批次照常导入。
 - 正文文件：同名已存在且内容不同，只有 EC2 该行是 failed/permafail/无正文、或是没有任何行引用的孤立文件（且库完整可读）才替换（旧文件进 `quarantine/content/`）；否则该篇正文组不提交、记冲突。
 - 确认（`acks-get`）：`imported`（含重放时重发）、`disabled`、`rejected`。Mini 收到 `imported`/`disabled` 才删本地批次；没收到确认的每晚重推。
 
@@ -96,19 +99,23 @@ DONE            manifest.json 的 sha256（最后写）
 任务名：`gmia-fetch`（主管线前段）、`gmia-nightly-test`、`gmia-fetcher-health`、`gmia-content-audit`、`gmia-ab-gate`。运行 ID：`YYYYMMDDTHHMMSSZ`（UTC 开始时刻）。包里必须有：
 
 ```json
-receipt.json  {"task","run_id","started_at","finished_at"(ISO，带时区),"exit_code":int,"timed_out":bool,"mini_code_sha"}
+receipt.json  {"task","run_id","started_at","finished_at"(ISO，带时区),"exit_code":int,"timed_out":bool,"mini_code_sha",
+               "purpose":"live"|"shadow","epoch":int}
 ```
+`purpose`/`epoch` 照抄本次所用快照的 manifest（没用快照的任务取当晚最新快照的）。EC2 只认 `purpose=live` 且 `epoch` 等于当前期号的回执：影子期和旧期号的回执只存档，不装基线、不发信、不算存活（T11 r1-17）。
+
+接收端在回 `OK` 前核对：回执 9 个字段齐全、`task`/`run_id` 与命令一致；成功（`exit_code=0` 且未超时）的运行必须带下表的附件，否则 `REFUSED`，Mini 修好后用**新的运行 ID** 重推（T11 r1-18）。
 
 另按任务带：
 
 | 任务 | 附带文件 | EC2 用途 |
 |---|---|---|
-| gmia-fetcher-health | `site-probe.json`：`scripts/gmia-fetcher-health.py --site-only <目录>` 的输出 | EC2 `gmia-fetcher-health.py --from-mini --email` 读它、做库侧检查、管状态、发信 |
-| gmia-content-audit | `content-audit-*.json`（`content_audit.py --report-dir` 的报告）；`--accept` 后的 `baseline/*.txt` | `handoff_reports.py` 存档、装基线、有告警时代发邮件 |
+| gmia-fetcher-health | `site-probe.json`：`scripts/gmia-fetcher-health.py --site-only <目录> --include-validated` 的输出（要带 `--include-validated`，否则候选一个都不探，T11 r1-20）；`per_source` 必须是对象 | EC2 `gmia-fetcher-health.py --from-mini --email` 读它、做库侧检查、管状态、发信 |
+| gmia-content-audit | 例行周审：`content-audit-*.json`（`content_audit.py --report-dir` 的报告），可同时带 `baseline/*.txt`；人工 `--accept`：只带 `baseline/*.txt`（`--accept` 不出报告，T11 r1-23）。两者至少有一 | `handoff_reports.py` 存档、装基线、有告警时代发邮件 |
 | gmia-ab-gate | `ab-gate.jsonl`：本次 `compare_fetchers.py` 追加的行 | `handoff_reports.py` 追加到 `data/ab-gate.jsonl`（健康页读） |
 | gmia-fetch / gmia-nightly-test | 只要回执 | 存活审计按回执巡检 |
 
-存活审计（05:02 BJT）在 live 模式下检查每个任务最新回执：超过周期（每日 1.5 天、每周 8 天）没有 → STALE；非零退出或超时 → BAIL；连续 2 晚没有导入成功的批次 → BAIL（升级）。
+存活审计（05:02 BJT）在 live 模式下检查每个任务最新回执：超过周期（每日 1.5 天、每周 8 天）没有 → STALE（切 live 后还没到第一次的周任务不算）；非零退出或超时 → BAIL；连续 2 晚没有导入成功的批次 → BAIL（升级；按日历日数，当晚导入根本没跑也算一晚）。
 
 ## 6. Mini 运行环境（T7–T9 要做到）
 
@@ -119,6 +126,10 @@ receipt.json  {"task","run_id","started_at","finished_at"(ISO，带时区),"exit
 ## 7. EC2 启停（都要用户当次同意）
 
 - `python3 handoff_import.py --set-mode shadow|live|off`：每次切换开新期号；`--status` 查看。
-- 影子期：EC2 crontab 加 `gmia-handoff-export`（03:20 BJT），批次只进 `shadow/` 供对比。
-- 正式切换：`--set-mode live`，gmia-daily 改为 `run_pipeline.sh --from-mini`（04:25 BJT），`gmia-fetcher-health` 改为 `--from-mini --email`（时刻排在 Mini 探针回传之后），加 `handoff_reports.py` 定时；从 EC2 crontab 删 `gmia-nightly-test`、`gmia-content-audit`、`gmia-ab-gate`。
-- 回退：`--set-mode off`（旧期号批次此后一律 `disabled`），恢复原 crontab。
+- 影子期：EC2 crontab 加 `gmia-handoff-export`（03:20 BJT）和 `gmia-handoff-import`（04:25 BJT，`python3 handoff_import.py`：非 live 时只把批次移进 `shadow/` 并确认 `disabled`，不碰文章库，返回 0；T11 r1-14）。原 gmia-daily 不动。
+- 正式切换，按顺序（T11 r1-15）：
+  1. 在 EC2 crontab 注释掉原 gmia-daily（以及 `gmia-handoff-import`）；
+  2. 等正在跑的 gmia-daily 结束：`flock /tmp/cron-locks/gmia-daily.lock true`（与 cron 包装同一把锁；拿到即表示没有在跑）；
+  3. `--set-mode live`；
+  4. 加新行：gmia-daily = `run_pipeline.sh --from-mini`（04:25 BJT）、`gmia-fetcher-health --from-mini --email`（排在 Mini 探针回传之后）、`gmia-handoff-reports`（`handoff_reports.py`，每天一次）；删 `gmia-nightly-test`、`gmia-content-audit`、`gmia-ab-gate`。
+- 回退（§4.10）：先 `--set-mode off`（会等正在跑的导入结束；旧期号批次此后一律 `disabled`），再恢复原 crontab，**并给会访问基金网站的每一行加合规开关**（`GMIA_COMPLIANT=1`，由 Mini 侧 T7 实现）。合规开关合并进 main 之前，「恢复原 crontab」不算可执行的回退：原入口带固定 UA，违反 §4.10 底线。

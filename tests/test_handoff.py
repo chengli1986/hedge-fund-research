@@ -430,15 +430,20 @@ def test_shadow_batches_go_to_the_shadow_folder(env):
     sid = issue(root, base)
     bid = make_batch(root, sid, [])
     rc, rep = run(root, base)
-    assert rc == hi.EXIT_NOT_LIVE and rep.disabled == [bid]
+    # The shadow-period cron job: filed and answered, exit 0 (T11 r1-14).
+    assert rc == hi.EXIT_OK and rep.disabled == [bid]
     assert (root / "shadow" / bid).is_dir()
+    assert json.loads(next((root / "outbox" / "acks").iterdir()).read_text())["status"] == "disabled"
+    hc.set_mode(root, "off")
+    assert run(root, base)[0] == hi.EXIT_NOT_LIVE
 
 
 def test_a_batch_for_a_snapshot_ec2_never_issued_is_rejected(env):
     base, root, sid = _live_with_store(env, [])
     bid = make_batch(root, "S20261220-07", [], epoch=1, purpose="live")
     rc, rep = run(root, base)
-    assert rc == hi.EXIT_REJECTED and "not issued" in rep.rejected[0][1]
+    # Rejected and alerted; tonight's own main batch is still missing (3).
+    assert rc == hi.EXIT_MISSING and "not issued" in rep.rejected[0][1]
 
 
 def test_no_batch_tonight_alerts_and_two_nights_escalate(env, capsys):
@@ -465,11 +470,119 @@ def test_late_batches_are_imported_even_when_tonight_is_missing(env):
     assert read_store(base)[aid]["content_status"] == "ok"
 
 
-def test_a_mini_stage_failure_is_imported_but_reported(env):
-    base, root, sid = _live_with_store(env, [])
+A1 = "a1a1a1a1a1a1a1a1"
+
+
+def test_tonights_failed_main_batch_is_held_but_a_late_recovery_is_imported(env):
+    # §4.3 / T11 r1-01: tonight's main batch whose stage 1 failed is not
+    # imported, a late batch from an earlier snapshot still is, and a rerun
+    # the same day answers the same (no silent rc 0 on the second run).
+    base, root = env
+    write_store(base, [row(A1, content_status="failed")])
+    go_live(root)
+    old = issue(root, base, day="20261219")
+    sid = issue(root, base, day="20261220")
+    make_batch(root, old, [content_update(A1, "teaser", status="metadata_only")],
+               kind="recovery", contents={A1 + ".txt": "teaser"})
     make_batch(root, sid, [], stage_status={"stage0": 0, "stage1": 1, "stage2": 0})
+    rc, rep = run(root, base, today="20261220")
+    assert rc == hi.EXIT_MINI_FAILED
+    assert any("recovery" in b for b in rep.imported)
+    assert not any("main" in b for b in rep.imported)
+    assert read_store(base)[A1]["content_status"] == "metadata_only"
+    assert run(root, base, today="20261220")[0] == hi.EXIT_MINI_FAILED
+
+
+def test_a_rejected_late_batch_does_not_hold_back_a_good_night(env):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    old = issue(root, base, day="20261219")
+    sid = issue(root, base, day="20261220")
+    bid = make_batch(root, old, [], kind="recovery")
+    (root / "inbox" / "incoming" / bid / "DONE").write_text("tampered")
+    make_batch(root, sid, [])
+    rc, rep = run(root, base, today="20261220")
+    assert rc == hi.EXIT_LATE_REJECTED and rep.rejected
+
+
+@pytest.mark.parametrize("damage", [
+    lambda m: m.__setitem__("files", ["results.jsonl"]),
+    lambda m: m["files"].__setitem__("results.jsonl", "abc"),
+    lambda m: m.__setitem__("stage_status", ["x"]),
+])
+def test_wrong_json_shapes_reject_the_batch_instead_of_crashing(env, damage):
+    base, root, sid = _live_with_store(env, [])
+    bid = make_batch(root, sid, [])
+    d = root / "inbox" / "incoming" / bid
+    m = json.loads((d / "manifest.json").read_text())
+    damage(m)
+    mb = json.dumps(m).encode()
+    (d / "manifest.json").write_bytes(mb)
+    (d / "DONE").write_text(hc.sha256_bytes(mb))
     rc, rep = run(root, base)
-    assert rc == hi.EXIT_MINI_FAILED and rep.imported
+    assert rep.rejected and rep.rejected[0][0] == bid
+
+
+def test_a_result_line_that_is_not_an_object_rejects_the_batch(env):
+    base, root, sid = _live_with_store(env, [])
+    bid = make_batch(root, sid, [])
+    d = root / "inbox" / "incoming" / bid
+    (d / "results.jsonl").write_text("[1, 2]\n")
+    m = json.loads((d / "manifest.json").read_text())
+    m["files"]["results.jsonl"] = {"sha256": hc.sha256_file(d / "results.jsonl"), "lines": 1}
+    mb = json.dumps(m).encode()
+    (d / "manifest.json").write_bytes(mb)
+    (d / "DONE").write_text(hc.sha256_bytes(mb))
+    assert run(root, base)[1].rejected
+
+
+def test_an_ok_result_without_its_body_is_rejected(env):
+    base, root, sid = _live_with_store(env, [row(A1, content_status="failed")])
+    make_batch(root, sid, [{"op": "update", "id": A1, "base": {"content_status": "failed"},
+                            "after": {"content_status": "ok"}}])
+    rc, rep = run(root, base)
+    assert rep.rejected and "without its content file" in rep.rejected[0][1]
+    assert read_store(base)[A1]["content_status"] == "failed"
+
+
+def test_a_failed_refetch_keeps_the_old_path_without_a_file(env):
+    # Stage 3 marks a row failed and leaves its content_path; the Mini's
+    # failed retry sends that path back with no file (T11 r1-07).
+    base, root, sid = _live_with_store(env, [row(A1, content_status="failed",
+                                                  content_path=f"content/{A1}.txt")])
+    make_batch(root, sid, [{"op": "update", "id": A1,
+                            "base": {"content_status": "failed", "content_path": f"content/{A1}.txt"},
+                            "after": {"content_status": "failed", "content_path": f"content/{A1}.txt",
+                                      "content_attempts": 2}}])
+    rc, rep = run(root, base)
+    assert rc == hi.EXIT_OK and not rep.rejected
+    assert read_store(base)[A1]["content_attempts"] == 2
+
+
+def test_set_mode_waits_for_a_running_import(env):
+    base, root = env
+    go_live(root)
+    with hc.exclusive_lock(root / "state" / "import.lock"):
+        old = hc.IMPORT_WAIT_SECONDS
+        hc.IMPORT_WAIT_SECONDS = 0.2
+        try:
+            with pytest.raises(TimeoutError):
+                hc.set_mode(root, "off")
+        finally:
+            hc.IMPORT_WAIT_SECONDS = old
+    assert hc.load_enable(root)["mode"] == "live"
+
+
+def test_a_night_with_no_record_still_counts_toward_escalation(env, capsys):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    issue(root, base, day="20261221")
+    run(root, base, today="20261221")
+    issue(root, base, day="20261223")
+    run(root, base, today="20261223")             # 22nd: the import never ran
+    assert "ESCALATION: 3 nights" in capsys.readouterr().out
 
 
 def test_side_state_from_an_older_snapshot_does_not_overwrite_newer(env):
@@ -508,6 +621,9 @@ def _tar(entries):
             if kind == "sym":
                 info.type = tarfile.SYMTYPE
                 info.linkname = data
+                tar.addfile(info)
+            elif kind == "d":
+                info.type = tarfile.DIRTYPE
                 tar.addfile(info)
             else:
                 info.size = len(data)
@@ -588,14 +704,54 @@ def test_receiver_serves_snapshots_and_content(env):
     assert rc == 1
 
 
+def _receipt(task, run_id, **kw):
+    r = {"task": task, "run_id": run_id, "started_at": "s", "finished_at": "f", "exit_code": 0,
+         "timed_out": False, "mini_code_sha": "abc", "purpose": "live", "epoch": 1}
+    r.update(kw)
+    return json.dumps(r).encode()
+
+
 def test_receiver_report_needs_a_receipt(tmp_path):
     rx = _receiver()
-    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z",
+    rid = "20261221T000000Z"
+    rc, out = _call(rx, f"report-put gmia-ab-gate {rid}",
                     _tar([("ab-gate.jsonl", b"{}\n", "f")]), root=tmp_path)
     assert rc == 1
-    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z",
-                    _tar([("receipt.json", b'{"exit_code": 0}', "f")]), root=tmp_path)
+    rc, out = _call(rx, f"report-put gmia-ab-gate {rid}",
+                    _tar([("receipt.json", _receipt("gmia-ab-gate", rid), "f"),
+                          ("ab-gate.jsonl", b"{}\n", "f")]), root=tmp_path)
     assert rc == 0
+
+
+@pytest.mark.parametrize("task,files,why", [
+    # a successful run without the file EC2 needs (T11 r1-18)
+    ("gmia-fetcher-health", [], "site-probe.json"),
+    ("gmia-ab-gate", [], "ab-gate.jsonl"),
+    ("gmia-content-audit", [], "content-audit"),
+    ("gmia-fetcher-health", [("site-probe.json", b"[1]", "f")], "per_source"),
+])
+def test_receiver_refuses_a_successful_report_missing_its_file(tmp_path, task, files, why):
+    rx = _receiver()
+    rid = "20261221T000000Z"
+    rc, out = _call(rx, f"report-put {task} {rid}",
+                    _tar([("receipt.json", _receipt(task, rid), "f")] + files), root=tmp_path)
+    assert rc == 1 and why in out.decode()
+
+
+def test_receiver_takes_an_accept_run_with_baselines_only(tmp_path):
+    rx = _receiver()
+    rid = "20261221T000000Z"
+    rc, out = _call(rx, f"report-put gmia-content-audit {rid}",
+                    _tar([("receipt.json", _receipt("gmia-content-audit", rid), "f"),
+                          ("baseline/src-a.txt", b"x\n", "f")]), root=tmp_path)
+    assert rc == 0
+
+
+def test_receiver_counts_directories_against_the_budget(tmp_path):
+    rx = _receiver()
+    members = [(f"d{i}", b"", "d") for i in range(rx.MAX_REPORT_FILES + 5)]
+    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z", _tar(members), root=tmp_path)
+    assert rc == 1 and "too large" in out.decode()
 
 
 def test_the_receiver_uses_the_standard_library_only():
@@ -672,11 +828,15 @@ def _health():
     return mod
 
 
+LIVE_OK = {"exit_code": 0, "purpose": "live", "epoch": 1}
+
+
 def _report(root, task, run_id, receipt, files):
     d = root / "inbox" / "reports" / task / run_id
     d.mkdir(parents=True)
     (d / "receipt.json").write_text(json.dumps(receipt))
     for name, data in files.items():
+        (d / name).parent.mkdir(parents=True, exist_ok=True)
         (d / name).write_text(data)
     return d
 
@@ -686,11 +846,13 @@ def test_fetcher_health_reads_the_minis_probe(tmp_path):
     now = datetime(2026, 12, 21, 21, 0, tzinfo=timezone.utc)
     with pytest.raises(gfh.MiniProbeMissing):
         gfh.load_mini_probe(["a"], root=tmp_path, now=now)
+    go_live(tmp_path)
     probe = {"per_source": {"a": {"status": "OK", "reason": "", "articles_count": 3,
                                   "content_chars": 9, "most_recent_date": None, "elapsed_ms": 1}},
              "per_candidate": {}, "runtime_s": 12.5}
     _report(tmp_path, "gmia-fetcher-health", "20261221T204500Z",
-            {"exit_code": 0, "finished_at": (now - timedelta(minutes=10)).isoformat()},
+            {"exit_code": 0, "finished_at": (now - timedelta(minutes=10)).isoformat(),
+             "purpose": "live", "epoch": 1},
             {"site-probe.json": json.dumps(probe)})
     per, cand, rt, run_id = gfh.load_mini_probe(["a", "b"], root=tmp_path, now=now)
     assert per["a"]["status"] == "OK" and per["b"]["status"] == "FAIL" and rt == 12.5
@@ -700,11 +862,12 @@ def test_fetcher_health_reads_the_minis_probe(tmp_path):
 
 def test_reports_append_ab_rows_and_mail_audit_alerts(env):
     base, root = env
-    _report(root, "gmia-ab-gate", "20261221T232000Z", {"exit_code": 0},
+    go_live(root)
+    _report(root, "gmia-ab-gate", "20261221T232000Z", LIVE_OK,
             {"ab-gate.jsonl": json.dumps({"at": "x", "disagreed": []}) + "\n"})
     results = [{"source_id": "src-a", "id": "1" * 16, "title": "t", "url": "u",
                 "findings": ["now_failing"], "label": "fetch_error", "detail": "d"}]
-    _report(root, "gmia-content-audit", "20261220T220500Z", {"exit_code": 0},
+    _report(root, "gmia-content-audit", "20261220T220500Z", LIVE_OK,
             {"content-audit-20261221-0605.json": json.dumps(
                 {"at": "x", "sources_audited": 1, "alerts": 1, "skipped_gone": 0,
                  "results": results})})
@@ -722,7 +885,8 @@ def test_reports_append_ab_rows_and_mail_audit_alerts(env):
 def test_a_failed_audit_mail_is_retried(env):
     base, root = env
     results = [{"source_id": "src-a", "findings": ["now_failing"], "label": "x", "detail": "d"}]
-    _report(root, "gmia-content-audit", "20261220T220500Z", {"exit_code": 0},
+    go_live(root)
+    _report(root, "gmia-content-audit", "20261220T220500Z", LIVE_OK,
             {"content-audit-20261221-0605.json": json.dumps({"results": results})})
     (base / "scripts").mkdir()
     shutil.copy(REPO / "scripts" / "content_audit.py", base / "scripts" / "content_audit.py")
@@ -732,10 +896,51 @@ def test_a_failed_audit_mail_is_retried(env):
     assert sent
 
 
+def test_shadow_reports_are_never_installed_or_mailed(env):
+    base, root = env
+    go_live(root)
+    shadow = dict(LIVE_OK, purpose="shadow", epoch=0)
+    _report(root, "gmia-content-audit", "20261220T220500Z", shadow,
+            {"baseline/src-a.txt": "old\n"})
+    assert hr.run(root, base_dir=base, send=lambda *a: True) == 0
+    assert not (base / "logs" / "content-audit" / "baseline" / "src-a.txt").exists()
+
+
+def test_an_accept_run_installs_its_baseline(env):
+    base, root = env
+    go_live(root)
+    _report(root, "gmia-content-audit", "20261220T220500Z", LIVE_OK,
+            {"baseline/src-a.txt": "new\n"})
+    assert hr.run(root, base_dir=base, send=lambda *a: True) == 0
+    assert (base / "logs" / "content-audit" / "baseline" / "src-a.txt").read_text() == "new\n"
+
+
+def test_live_audit_ignores_moved_jobs_ec2_history():
+    import gmia_liveness_audit as la
+    now = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+    rows = [{"job": "gmia-ab-gate", "ts": (now - timedelta(days=1)).isoformat(), "exit": 1}]
+    off = la.check_ops(now, rows, mode="off")
+    live = la.check_ops(now, rows, mode="live")
+    assert not [v for v in live if "gmia-ab-gate" in v["stage"]]
+    assert "gmia-handoff-reports" in la.expected_jobs("live")
+    assert "gmia-handoff-reports" not in la.expected_jobs("shadow")
+    assert [v for v in off if "gmia-ab-gate" in v["stage"]], off
+
+
+def test_a_weekly_task_not_due_since_the_switch_is_not_stale():
+    import gmia_liveness_audit as la
+    now = datetime(2026, 12, 20, 21, 2, tzinfo=timezone.utc)
+    since = now - timedelta(days=1)
+    v = {x["stage"]: x["status"] for x in la.receipt_problems({}, now, since=since)}
+    assert v["mini:gmia-content-audit"] == la.OK
+    v = {x["stage"]: x["status"] for x in la.receipt_problems({}, now)}
+    assert v["mini:gmia-content-audit"] == la.STALE
+
+
 def test_pipeline_from_mini_imports_then_gates_stage_three():
     text = (REPO / "run_pipeline.sh").read_text()
     branch = text[text.index('python3 handoff_import.py'):]
     assert branch.index("import_rc=$?") < branch.index("python3 analyze_articles.py")
-    assert 'if [[ $import_rc -eq 0 ]]; then' in branch
+    assert 'if [[ $import_rc -eq 0 || $import_rc -eq 7 ]]; then' in branch
     # stages 1-2 never run in the --from-mini branch
     assert "fetch_articles.py" not in branch.split("fi\n\n")[0]

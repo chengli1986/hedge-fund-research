@@ -199,13 +199,46 @@ def load_enable(root: Path) -> dict:
     return state
 
 
+IMPORT_WAIT_SECONDS = 1800
+
+
+def night_streak(nights: dict, day: str) -> int:
+    """Nights in a row, ending at `day`, with no imported batch. Counted by
+    calendar day: a night with no entry (the import never ran or died before
+    recording) counts too (T11 r1-22). Stops at the first recorded night."""
+    from datetime import datetime as _dt, timedelta as _td
+    if not nights:
+        return 0
+    first = min(nights)
+    d = _dt.strptime(day, "%Y%m%d")
+    streak = 0
+    while d.strftime("%Y%m%d") >= first:
+        if nights.get(d.strftime("%Y%m%d")) == "imported":
+            break
+        streak += 1
+        d -= _td(days=1)
+    return streak
+
+
+def receipt_is_current(receipt: dict, enable: dict) -> bool:
+    """A receipt counts for EC2's alerts, baselines and mail only if it was
+    made for the live epoch now in force (§4.11, T11 r1-17); shadow-run and
+    old-epoch receipts are kept for comparison, never consumed."""
+    return (enable.get("mode") == "live" and receipt.get("purpose") == "live"
+            and receipt.get("epoch") == enable.get("epoch"))
+
+
 def set_mode(root: Path, mode: str, note: str = "") -> dict:
     """Change the mode. Every change opens a new epoch (§4.11): a batch made
     under an earlier one -- before a fallback, during shadow -- can never be
     imported afterwards, it is answered "disabled"."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {MODES}")
-    with exclusive_lock(root / "state" / "enable.lock", timeout=10):
+    # The import lock too: set_mode returns only after a running import has
+    # finished, and no import can start between its mode check and its
+    # commit under the old epoch (T11 r1-12). An import takes minutes at most.
+    with exclusive_lock(root / "state" / "import.lock", timeout=IMPORT_WAIT_SECONDS), \
+            exclusive_lock(root / "state" / "enable.lock", timeout=10):
         old = load_enable(root)
         new = {"mode": mode, "epoch": old["epoch"] + 1, "changed_at": now_iso(),
                "previous": {"mode": old["mode"], "epoch": old["epoch"]}, "note": note}

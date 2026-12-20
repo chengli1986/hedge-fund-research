@@ -66,6 +66,10 @@ ARCHIVE_DAYS = 14
 MAX_RESULTS_BYTES = 64 * 1024 * 1024
 
 EXIT_OK, EXIT_ERROR, EXIT_MISSING, EXIT_REJECTED, EXIT_MINI_FAILED, EXIT_NOT_LIVE = 0, 1, 3, 4, 5, 6
+# Tonight's batch is fine but a late (older) batch was rejected: alert, and
+# still run Stage 3 -- one bad old batch must not hold back a good night
+# (T11 r1-01).
+EXIT_LATE_REJECTED = 7
 
 
 class BatchInvalid(Exception):
@@ -119,8 +123,27 @@ def _safe_rel(rel: str) -> bool:
             and all(p not in ("", ".", "..") for p in parts))
 
 
+SIDE_JSON = ("side/inspection_state.json", "side/entrypoint-validation.json")
+SIDE_JSONL = ("side/content-failures.jsonl", "side/refine-dates.jsonl")
+SUCCESS_STATUSES = ("ok", "metadata_only")
+
+
 def load_batch(path: Path) -> Batch:
-    """Read and verify one batch directory; BatchInvalid says why not."""
+    """Read and verify one batch directory; BatchInvalid says why not.
+
+    Everything the import will rely on is checked here, before any row is
+    touched: a batch whose JSON has the wrong shape is a bad batch like any
+    other (rejected on its own), never an exception that stops the run and
+    holds back every good batch behind it (T11 r1-06)."""
+    try:
+        return _load_batch(path)
+    except BatchInvalid:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeDecodeError) as exc:
+        raise BatchInvalid(f"malformed batch: {type(exc).__name__}: {exc}"[:300]) from None
+
+
+def _load_batch(path: Path) -> Batch:
     bid = path.name
     m = hc.BATCH_ID_RE.match(bid)
     if not m:
@@ -143,6 +166,8 @@ def load_batch(path: Path) -> Batch:
     files = manifest.get("files")
     if not isinstance(files, dict) or "results.jsonl" not in files:
         raise BatchInvalid("manifest lists no results.jsonl")
+    if not isinstance(manifest.get("stage_status", {}), dict):
+        raise BatchInvalid("stage_status must be an object")
     listed = set()
     for rel, meta in files.items():
         if not _safe_rel(rel):
@@ -150,9 +175,20 @@ def load_batch(path: Path) -> Batch:
         p = path / rel
         if p.is_symlink() or not p.is_file():
             raise BatchInvalid(f"listed file missing or not a regular file: {rel}")
-        if hc.sha256_file(p) != meta.get("sha256"):
+        if not isinstance(meta, dict) or hc.sha256_file(p) != meta.get("sha256"):
             raise BatchInvalid(f"sha256 mismatch: {rel}")
         listed.add(rel)
+    for rel in listed - {"results.jsonl"}:
+        if not (rel.startswith("content/") or rel in SIDE_JSON or rel in SIDE_JSONL):
+            raise BatchInvalid(f"unexpected file: {rel}")
+    for rel in SIDE_JSON:
+        if rel in listed and not isinstance(json.loads((path / rel).read_bytes()), dict):
+            raise BatchInvalid(f"{rel} is not a JSON object")
+    for rel in SIDE_JSONL:
+        if rel in listed:
+            for line in (path / rel).read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    json.loads(line)
     on_disk = set()
     for dirpath, dirnames, filenames in os.walk(path):
         for name in dirnames + filenames:
@@ -173,7 +209,9 @@ def load_batch(path: Path) -> Batch:
             res = json.loads(line)
         except ValueError:
             raise BatchInvalid(f"results.jsonl line {n} does not parse") from None
-        _check_result(res, n, listed)
+        if not isinstance(res, dict):
+            raise BatchInvalid(f"results line {n} is not an object")
+        _check_result(res, n, listed, files)
         results.append(res)
     want = files["results.jsonl"].get("lines")
     if want is not None and want != len(results):
@@ -181,7 +219,7 @@ def load_batch(path: Path) -> Batch:
     return Batch(path, bid, m.group(1), m.group(2), manifest, results)
 
 
-def _check_result(res: dict, n: int, listed: set[str]) -> None:
+def _check_result(res: dict, n: int, listed: set[str], files: dict) -> None:
     op = res.get("op")
     aid = res.get("id")
     if op not in ("update", "new") or not isinstance(aid, str) or not hc.ARTICLE_ID_RE.match(aid):
@@ -205,19 +243,27 @@ def _check_result(res: dict, n: int, listed: set[str]) -> None:
         if not isinstance(listing.get("url"), str):
             raise BatchInvalid(f"results line {n}: listing lacks url")
         after = row
+    # A body comes with a success, and only with one (T11 r1-05/07): a
+    # success the Mini reached this run (status ok/metadata_only, different
+    # from the snapshot) must carry its file under the canonical path, with
+    # the same sha256 as the manifest; a failure never needs one -- stage 3
+    # leaves the old content_path on a row it marks failed, and a failed
+    # re-fetch keeps it, so a path alone proves nothing.
     content = res.get("content")
+    rel = f"content/{aid}.txt"
+    base = res.get("base", {}) if op == "update" else {}
+    new_success = (after.get("content_status") in SUCCESS_STATUSES
+                   and hc.project(after, hc.CONTENT_FIELDS) != hc.project(base, hc.CONTENT_FIELDS))
     if content is not None:
-        rel = f"content/{aid}.txt"
         if (not isinstance(content, dict) or content.get("file") != rel or rel not in listed
-                or not isinstance(content.get("sha256"), str)):
-            raise BatchInvalid(f"results line {n}: content must name {rel}, listed in the manifest")
-        if after.get("content_path") != rel:
-            raise BatchInvalid(f"results line {n}: content_path must be {rel} when a file is sent")
-    elif after.get("content_path") and (op == "new" or
-                                        hc.project(res["after"], hc.CONTENT_FIELDS)
-                                        != hc.project(res["base"], hc.CONTENT_FIELDS)):
-        raise BatchInvalid(f"results line {n}: content group changed to a content_path "
-                           "but no content file was sent")
+                or content.get("sha256") != files[rel].get("sha256")):
+            raise BatchInvalid(f"results line {n}: content must name {rel} with the manifest's sha256")
+        if not new_success or after.get("content_path") != rel:
+            raise BatchInvalid(f"results line {n}: a content file goes with a new "
+                               f"ok/metadata_only result whose content_path is {rel}")
+    elif new_success:
+        raise BatchInvalid(f"results line {n}: {after.get('content_status')} result without "
+                           "its content file")
 
 
 # ------------------------------------------------------------------ deciding
@@ -301,28 +347,36 @@ def _place_content(content_dir: Path, quarantine: Path, aid_final: str, src: Pat
             return True
         rel = f"content/{aid_final}.txt"
         status = (row or {}).get("content_status")
-        broken = row is not None and (status in ("failed", "permafail") or not status
-                                      or row.get("content_path") != rel)
+        broken = row is not None and (status in ("failed", "permafail") or not status)
         orphan = row is None and store.damaged == 0 and rel not in store.referenced_paths()
         if not (broken or orphan or mini_owned):
             report.conflicts.append(f"{aid_final} content: content/{dest.name} already holds other "
                                     f"text and EC2's row is {status!r}; not replaced")
             return False
-        qdir = quarantine / "content" / hc.business_date()
-        qdir.mkdir(parents=True, exist_ok=True)
-        target = qdir / f"{dest.name}.{os.getpid()}.{len(list(qdir.iterdir()))}"
-        os.replace(str(dest), str(target))
-        report.content_quarantined += 1
+    # The new body is copied and verified BEFORE the old one moves: a full
+    # disk or a bad copy then leaves the row's current file where it was
+    # (T11 r1-10).
     tmpdir = content_dir / ".handoff-tmp"
     tmpdir.mkdir(exist_ok=True)
     tmp = tmpdir / dest.name
-    shutil.copyfile(src, tmp)
-    with open(tmp, "rb+") as f:
-        os.fsync(f.fileno())
-    if hc.sha256_file(tmp) != want_sha:
-        tmp.unlink()
-        raise OSError(f"copy of {src} did not verify")
+    try:
+        shutil.copyfile(src, tmp)
+        with open(tmp, "rb+") as f:
+            os.fsync(f.fileno())
+        if hc.sha256_file(tmp) != want_sha:
+            raise OSError(f"copy of {src} did not verify")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    if dest.exists():
+        qdir = quarantine / "content" / hc.business_date()
+        qdir.mkdir(parents=True, exist_ok=True)
+        target = qdir / f"{dest.name}.{os.getpid()}.{len(list(qdir.iterdir()))}"
+        shutil.copy2(dest, target)           # a copy: dest is replaced atomically below
+        hc.fsync_dir(qdir)
+        report.content_quarantined += 1
     os.replace(str(tmp), str(dest))
+    hc.fsync_dir(content_dir)
     report.content_written += 1
     return True
 
@@ -506,12 +560,7 @@ def _record_night(root: Path, day: str, status: str) -> int:
     if nights.get(day) != "imported":
         nights[day] = status
     hc.write_json(path, dict(sorted(nights.items())[-60:]))
-    streak = 0
-    for d in sorted(nights, reverse=True):
-        if nights[d] == "imported":
-            break
-        streak += 1
-    return streak
+    return hc.night_streak(nights, day)
 
 
 def _prune_archive(root: Path, now_day: str, days: int = ARCHIVE_DAYS) -> None:
@@ -545,11 +594,11 @@ def run_import(root: Path, base_dir: Path = BASE_DIR, today: str | None = None,
                dry_run: bool = False) -> tuple[int, Report]:
     report = Report()
     today = today or hc.business_date()
-    enable = hc.load_enable(root)
     incoming = root / "inbox" / "incoming"
     store_path = base_dir / "data" / "articles.jsonl"
     content_dir = base_dir / "content"
     with hc.exclusive_lock(root / "state" / "import.lock", timeout=0):
+        enable = hc.load_enable(root)          # under the lock set_mode also takes (r1-12)
         registry = hc.read_json(_registry_path(root), default={})
         issued = _issued_snapshots(root)
         dirs = sorted(p for p in incoming.iterdir() if p.is_dir()) if incoming.is_dir() else []
@@ -576,7 +625,9 @@ def run_import(root: Path, base_dir: Path = BASE_DIR, today: str | None = None,
             except BatchInvalid as exc:
                 report.rejected.append((d.name, str(exc)))
                 if not dry_run:
-                    registry[d.name] = {"status": "rejected", "at": hc.now_iso(), "detail": str(exc)}
+                    m = hc.BATCH_ID_RE.match(d.name)
+                    registry[d.name] = {"status": "rejected", "at": hc.now_iso(), "detail": str(exc),
+                                        "snapshot_id": m.group(1) if m else None}
                     hc.write_json(_registry_path(root), registry)
                     _move(d, root / "quarantine" / "rejected")
                     _ack(root, d.name, "rejected", str(exc))
@@ -594,6 +645,26 @@ def run_import(root: Path, base_dir: Path = BASE_DIR, today: str | None = None,
                     _ack(root, d.name, "disabled", "shadow batch or closed epoch")
                 continue
             live.append(batch)
+
+        # §4.3: a main batch for tonight's snapshot in which the Mini reports
+        # stage 1 or 2 failed is NOT imported (T11 r1-01); late batches are.
+        tonight = sorted((sid for sid, rec in issued.items()
+                          if hc.snapshot_key(sid)[0] == today and rec["purpose"] == "live"
+                          and rec["epoch"] == enable["epoch"]), key=hc.snapshot_key)
+        held = [b for b in live if b.snapshot_id in tonight and b.kind == "main"
+                and _failed_stages(b)]
+        for b in held:
+            live.remove(b)
+            print(f"ALERT: the Mini reported failed stages in {b.batch_id}: {_failed_stages(b)}; "
+                  "tonight's batch not imported (§4.3)")
+            if not dry_run:
+                registry[b.batch_id] = {"status": "disabled", "at": hc.now_iso(),
+                                        "snapshot_id": b.snapshot_id,
+                                        "detail": f"mini stage failed: {_failed_stages(b)}"}
+                hc.write_json(_registry_path(root), registry)
+                _move(b.path, root / "quarantine" / "mini-failed")
+                _ack(root, b.batch_id, "disabled", "the Mini reported a failed stage")
+            report.disabled.append(b.batch_id)
 
         live.sort(key=lambda b: b.order)
         if live and not dry_run:
@@ -614,35 +685,47 @@ def run_import(root: Path, base_dir: Path = BASE_DIR, today: str | None = None,
             return EXIT_OK, report
         _prune_archive(root, today)
 
+        if enable["mode"] == "shadow":
+            # The shadow-period cron job (gmia-handoff-import) only files the
+            # Mini's batches under shadow/ and answers them (T11 r1-14): 0,
+            # or 4 when a batch was malformed.
+            return (EXIT_REJECTED if report.rejected else EXIT_OK), report
         if enable["mode"] != "live":
             return EXIT_NOT_LIVE, report
-        tonight = sorted((sid for sid, rec in issued.items()
-                          if hc.snapshot_key(sid)[0] == today and rec["purpose"] == "live"
-                          and rec["epoch"] == enable["epoch"]), key=hc.snapshot_key)
-        main_tonight = [registry[b] for b in registry
-                        if registry[b].get("status") == "imported"
-                        and registry[b].get("snapshot_id") in tonight
-                        and hc.BATCH_ID_RE.match(b).group(2) == "main"]
-        rc = EXIT_OK
-        if not main_tonight:
+        tonight_main = {b: rec for b, rec in registry.items()
+                        if rec.get("snapshot_id") in tonight and hc.BATCH_ID_RE.match(b)
+                        and hc.BATCH_ID_RE.match(b).group(2) == "main"}
+        imported = [b for b, rec in tonight_main.items() if rec.get("status") == "imported"]
+        failed = [b for b, rec in tonight_main.items()
+                  if rec.get("status") == "disabled"
+                  and str(rec.get("detail", "")).startswith("mini stage failed")]
+        bad = [b for b, rec in tonight_main.items() if rec.get("status") == "rejected"]
+        late_rejected = [bid for bid, _ in report.rejected if bid not in tonight_main]
+        if late_rejected:
+            print(f"ALERT: late batch(es) rejected: {', '.join(late_rejected)}")
+        if imported:
+            _record_night(root, today, "imported")
+            rc = EXIT_LATE_REJECTED if late_rejected else EXIT_OK
+        elif failed:
+            # Recorded in the registry, so a same-day rerun says the same (r1-01).
+            _record_night(root, today, "mini_failed")
+            rc = EXIT_MINI_FAILED
+        elif bad:
+            _record_night(root, today, "rejected")
+            rc = EXIT_REJECTED
+        else:
             streak = _record_night(root, today, "missing")
             print(f"ALERT: no main batch from the Mini for tonight's snapshot "
                   f"({', '.join(tonight) or 'none exported'}); publishing from EC2's stored data")
             if streak >= 2:
                 print(f"ESCALATION: {streak} nights in a row without a Mini batch -- check the Mini")
             rc = EXIT_MISSING
-        else:
-            _record_night(root, today, "imported")
-            tonight_batches = [b for b in live if b.snapshot_id in tonight and b.kind == "main"]
-            for b in tonight_batches:
-                st = b.manifest.get("stage_status") or {}
-                bad = {k: v for k, v in st.items() if k in ("stage1", "stage2") and v != 0}
-                if bad:
-                    print(f"ALERT: the Mini reported failed stages in {b.batch_id}: {bad}")
-                    rc = EXIT_MINI_FAILED
-        if report.rejected:
-            rc = EXIT_REJECTED
         return rc, report
+
+
+def _failed_stages(batch: Batch) -> dict:
+    st = batch.manifest.get("stage_status") or {}
+    return {k: v for k, v in st.items() if k in ("stage1", "stage2") and v != 0}
 
 
 def _print_report(rc: int, report: Report) -> None:

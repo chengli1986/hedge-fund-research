@@ -82,6 +82,12 @@ MINI_TASKS = {
 MOVED_FROM_EC2 = ("gmia-nightly-test", "gmia-content-audit", "gmia-ab-gate")
 # The snapshot export runs on EC2 whenever the handoff is not off (shadow or live).
 HANDOFF_EC2_JOBS = {"gmia-handoff-export": 1.5}
+# Shadow period only: files the Mini's batches under shadow/ (T11 r1-14);
+# once live the import runs inside gmia-daily.
+HANDOFF_SHADOW_EC2_JOBS = {"gmia-handoff-import": 1.5}
+# EC2's handler for the Mini's weekly reports (handoff_reports.py), daily
+# once live (T11 r1-21).
+HANDOFF_LIVE_EC2_JOBS = {"gmia-handoff-reports": 1.5}
 MISSING_NIGHTS_ESCALATE = 2
 
 OK, STALE, BAIL = "OK", "STALE", "BAIL"
@@ -479,9 +485,15 @@ def check_discovery(now: datetime) -> dict:
     return _verdict("candidate-discovery", STALE, d, age)
 
 
-def check_ops(now: datetime, rows: Optional[list[dict]] = None) -> list[dict]:
+def check_ops(now: datetime, rows: Optional[list[dict]] = None,
+              mode: Optional[str] = None) -> list[dict]:
     rows = _read_ops_history() if rows is None else rows
-    kwargs = dict(window_days=3, exclude={SELF_JOB})
+    mode = handoff_mode() if mode is None else mode
+    # Once live, a moved job's EC2 history is not its health any more: its
+    # receipts are (check_handoff); a copy still in the crontab is reported by
+    # check_jobs_ran (T11 r1-21).
+    moved = set(MOVED_FROM_EC2) if mode == "live" else set()
+    kwargs = dict(window_days=3, exclude={SELF_JOB} | moved)
     verdicts = [
         _verdict(f"cron:{p['job']}", BAIL,
                  f"{', '.join(p['reasons'])} at {p['ts']}",
@@ -518,21 +530,33 @@ def expected_jobs(mode: str) -> dict[str, float]:
     jobs = dict(EXPECTED_JOBS)
     if mode in ("shadow", "live"):
         jobs.update(HANDOFF_EC2_JOBS)
+    if mode == "shadow":
+        jobs.update(HANDOFF_SHADOW_EC2_JOBS)
     if mode == "live":
+        jobs.update(HANDOFF_LIVE_EC2_JOBS)
         for job in MOVED_FROM_EC2:
             jobs.pop(job, None)
     return jobs
 
 
-def receipt_problems(receipts: dict[str, list[dict]], now: datetime) -> list[dict]:
+def receipt_problems(receipts: dict[str, list[dict]], now: datetime,
+                     since: Optional[datetime] = None) -> list[dict]:
     """Verdicts for the Mini's tasks from their newest receipt (§4.7):
     none within the task's gap -> STALE; a non-zero exit or a timeout -> BAIL.
-    Only runs that are due are judged: a gap that has not elapsed is OK."""
+    Only runs that are due are judged: a gap that has not elapsed is OK.
+    since: when the live epoch began -- a weekly task not yet due since the
+    switch is not STALE (T11 r1-22)."""
     out = []
     for task, gap in MINI_TASKS.items():
         recs = sorted(receipts.get(task, []), key=lambda r: str(r.get("finished_at", "")))
         last = recs[-1] if recs else None
-        status, age = classify_staleness(now, parse_iso(str((last or {}).get("finished_at", ""))), gap)
+        ref = parse_iso(str((last or {}).get("finished_at", "")))
+        if last is None and since is not None:
+            st, _ = classify_staleness(now, since, gap)
+            if st != STALE:
+                out.append(_verdict(f"mini:{task}", OK, "not due yet since the switch to live"))
+                continue
+        status, age = classify_staleness(now, ref, gap)
         if status == STALE:
             out.append(_verdict(f"mini:{task}", STALE,
                                 "no receipt on record" if age is None
@@ -548,7 +572,10 @@ def receipt_problems(receipts: dict[str, list[dict]], now: datetime) -> list[dic
     return out
 
 
-def _read_receipts(root: Path) -> dict[str, list[dict]]:
+def _read_receipts(root: Path, enable: Optional[dict] = None) -> dict[str, list[dict]]:
+    """Receipts by task; with `enable`, only those of the live epoch in force
+    (shadow and old-epoch receipts neither satisfy nor fail the audit)."""
+    hc = _handoff()
     out: dict[str, list[dict]] = {}
     base = root / "inbox" / "reports"
     for task in MINI_TASKS:
@@ -564,17 +591,16 @@ def _read_receipts(root: Path) -> dict[str, list[dict]]:
                 rec = {"run_id": run.name, "exit_code": None, "finished_at": "",
                        "detail": "receipt unreadable"}
             rec.setdefault("run_id", run.name)
+            if (enable is not None and rec.get("detail") != "receipt unreadable"
+                    and not hc.receipt_is_current(rec, enable)):
+                continue
             out.setdefault(task, []).append(rec)
     return out
 
 
-def missing_nights(nights: dict) -> int:
-    streak = 0
-    for d in sorted(nights, reverse=True):
-        if nights[d] == "imported":
-            break
-        streak += 1
-    return streak
+def missing_nights(nights: dict, today: Optional[str] = None) -> int:
+    hc = _handoff()
+    return hc.night_streak(nights, today or (max(nights) if nights else "19700101"))
 
 
 def check_handoff(now: datetime) -> list[dict]:
@@ -587,13 +613,14 @@ def check_handoff(now: datetime) -> list[dict]:
         return [_verdict("handoff", BAIL, f"handoff state unreadable: {type(exc).__name__}: {exc}")]
     if enable["mode"] != "live":
         return []
-    out = receipt_problems(_read_receipts(root), now)
+    since = parse_iso(str(enable.get("changed_at", "")))
+    out = receipt_problems(_read_receipts(root, enable), now, since=since)
     try:
         nights = hc.read_json(root / "state" / "nights.json", default={})
     except Exception as exc:  # noqa: BLE001
         out.append(_verdict("handoff:batches", BAIL, f"nights.json unreadable: {exc}"))
         return out
-    streak = missing_nights(nights)
+    streak = missing_nights(nights, hc.business_date(now))
     if streak >= MISSING_NIGHTS_ESCALATE:
         out.append(_verdict("handoff:batches", BAIL,
                             f"{streak} nights in a row without a Mini batch (escalation, §7)",

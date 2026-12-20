@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -142,15 +143,22 @@ def export(root: Path, base_dir: Path = BASE_DIR, now=None, keep: int = KEEP_SNA
                 if p.is_file():
                     p.chmod(0o444)
             hc.fsync_dir(tmp)
+            # Issue (register) BEFORE the snapshot becomes downloadable: a
+            # crash in between then leaves a registered snapshot nobody can
+            # fetch, never a fetchable one whose batches EC2 would refuse as
+            # "not issued here" (T11 r1-13).
+            registry.parent.mkdir(parents=True, exist_ok=True)
+            with registry.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"snapshot_id": sid, "epoch": enable["epoch"],
+                                    "purpose": enable["mode"],
+                                    "created_at": manifest["created_at"]}) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
             (tmp).rename(snap_dir / sid)
             hc.fsync_dir(snap_dir)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-        registry.parent.mkdir(parents=True, exist_ok=True)
-        with registry.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"snapshot_id": sid, "epoch": enable["epoch"],
-                                "purpose": enable["mode"], "created_at": manifest["created_at"]}) + "\n")
         _prune(snap_dir, keep)
     print(f"exported snapshot {sid} (purpose={enable['mode']}, epoch={enable['epoch']}, "
           f"{len(rows)} rows, {len(manifest_content)} content files)")

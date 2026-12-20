@@ -42,20 +42,22 @@ def _runs(root: Path, task: str) -> list[Path]:
 def handle_content_audit(run: Path, base_dir: Path, send) -> None:
     import importlib.util
     reports = sorted(run.glob("content-audit-*.json"))
+    baselines = sorted((run / "baseline").glob("*.txt")) if (run / "baseline").is_dir() else []
+    dest = base_dir / "logs" / "content-audit"
+    if baselines:
+        # A `content_audit.py --accept` run sends only baselines and no report
+        # (T11 r1-23); a weekly run may send both.
+        (dest / "baseline").mkdir(parents=True, exist_ok=True)
+        for p in baselines:
+            hc.write_atomic(dest / "baseline" / p.name, p.read_bytes())
     if not reports:
         receipt = hc.read_json(run / "receipt.json", default={})
-        if receipt.get("exit_code") == 0:
-            raise RuntimeError(f"{run.name}: exit 0 but no content-audit-*.json")
+        if receipt.get("exit_code") == 0 and not baselines:
+            raise RuntimeError(f"{run.name}: exit 0 but neither a report nor a baseline")
         return                                   # a failed run: its receipt alerts
-    dest = base_dir / "logs" / "content-audit"
     dest.mkdir(parents=True, exist_ok=True)
     for p in reports:
         shutil.copyfile(p, dest / p.name)
-    baseline = run / "baseline"
-    if baseline.is_dir():
-        (dest / "baseline").mkdir(exist_ok=True)
-        for p in baseline.glob("*.txt"):
-            hc.write_atomic(dest / "baseline" / p.name, p.read_bytes())
     report = json.loads(reports[-1].read_text(encoding="utf-8"))
     spec = importlib.util.spec_from_file_location("content_audit", base_dir / "scripts" / "content_audit.py")
     ca = importlib.util.module_from_spec(spec)
@@ -91,12 +93,23 @@ def run(root: Path, base_dir: Path = BASE_DIR, send=_send, tasks=TASKS) -> int:
     rc = 0
     with hc.exclusive_lock(root / "state" / "reports.lock", timeout=0):
         done = hc.read_json(done_path, default={})
+        enable = hc.load_enable(root)
         for task in tasks:
             for run_dir in _runs(root, task):
                 key = f"{task}/{run_dir.name}"
                 if key in done:
                     continue
                 try:
+                    receipt = hc.read_json(run_dir / "receipt.json", default={})
+                    if not hc.receipt_is_current(receipt, enable):
+                        # Shadow or old-epoch run: kept for comparison, never
+                        # installed or mailed (T11 r1-17). Decided again on a
+                        # later run only if it were to become current -- it can't.
+                        if enable.get("mode") == "live":
+                            done[key] = f"skipped: purpose={receipt.get('purpose')} " \
+                                        f"epoch={receipt.get('epoch')}"
+                            hc.write_json(done_path, done)
+                        continue
                     HANDLERS[task](run_dir, base_dir, send)
                 except Exception as exc:  # noqa: BLE001 -- reported, retried next run
                     print(f"ERROR: {key}: {type(exc).__name__}: {exc}")

@@ -92,15 +92,17 @@ def unpack(stream, dest: Path, max_bytes: int, max_files: int) -> int:
                     name = name[2:]
                 if not _safe_rel(name):
                     raise Refused(f"unsafe name in upload: {member.name!r}")
+                # Every member -- directories too -- counts against the
+                # budget, with 512 bytes for its header (T11 r1-16).
+                count += 1
+                total += 512 + (member.size if member.isfile() else 0)
+                if count > max_files or total > max_bytes:
+                    raise Refused("upload too large")
                 if member.isdir():
                     (dest / name).mkdir(parents=True, exist_ok=True)
                     continue
                 if not member.isfile():
                     raise Refused(f"not a regular file: {member.name!r}")
-                count += 1
-                total += member.size
-                if count > max_files or total > max_bytes:
-                    raise Refused("upload too large")
                 target = dest / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 # O_NOFOLLOW|O_EXCL: no link and no second copy of a name.
@@ -149,6 +151,49 @@ def batch_put(root: Path, bid: str, stream, out) -> None:
     out.write(f"OK received {bid} ({n} files)\n")
 
 
+RECEIPT_FIELDS = ("task", "run_id", "started_at", "finished_at", "exit_code", "timed_out",
+                  "mini_code_sha", "purpose", "epoch")
+# What a successful run of each task must send besides its receipt (T11 r1-18).
+REQUIRED_ON_SUCCESS = {
+    "gmia-fetcher-health": ("site-probe.json",),
+    "gmia-ab-gate": ("ab-gate.jsonl",),
+    "gmia-content-audit": ("content-audit-*.json|baseline/*.txt",),
+}
+
+
+def _check_receipt(rec, task: str, run_id: str, tmp: Path) -> None:
+    """Refuse a report EC2 could not use, so the Mini keeps it and re-sends a
+    fixed one under a new run id -- never an OK for a report missing its file."""
+    if not isinstance(rec, dict):
+        raise Refused("receipt.json is not an object")
+    missing = [k for k in RECEIPT_FIELDS if k not in rec]
+    if missing:
+        raise Refused(f"receipt lacks {missing}")
+    if rec["task"] != task or rec["run_id"] != run_id:
+        raise Refused("receipt task/run_id differ from the command's")
+    if rec["purpose"] not in ("live", "shadow") or not isinstance(rec["epoch"], int):
+        raise Refused("receipt purpose/epoch invalid")
+    if rec["exit_code"] == 0 and not rec["timed_out"]:
+        for need in REQUIRED_ON_SUCCESS.get(task, ()):
+            if not any(list(tmp.glob(alt)) for alt in need.split("|")):
+                raise Refused(f"a successful {task} run must send {need}")
+    if task == "gmia-fetcher-health" and (tmp / "site-probe.json").is_file():
+        try:
+            data = json.loads((tmp / "site-probe.json").read_text(encoding="utf-8"))
+        except ValueError:
+            raise Refused("site-probe.json does not parse") from None
+        if not isinstance(data, dict) or not isinstance(data.get("per_source", {}), dict):
+            raise Refused("site-probe.json has no per_source object")
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(str(path), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def report_put(root: Path, task: str, run_id: str, stream, out) -> None:
     base = root / "inbox" / "reports" / task
     base.mkdir(parents=True, exist_ok=True)
@@ -164,10 +209,12 @@ def report_put(root: Path, task: str, run_id: str, stream, out) -> None:
         if not receipt.is_file():
             raise Refused("report has no receipt.json")
         try:
-            json.loads(receipt.read_text(encoding="utf-8"))
+            rec = json.loads(receipt.read_text(encoding="utf-8"))
         except ValueError:
             raise Refused("receipt.json does not parse") from None
+        _check_receipt(rec, task, run_id, tmp)
         os.rename(str(tmp), str(final))
+        _fsync_dir(base)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
