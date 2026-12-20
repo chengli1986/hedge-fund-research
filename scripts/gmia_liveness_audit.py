@@ -68,6 +68,22 @@ EXPECTED_JOBS = {
     "gmia-profile-refresh": 32, "gmia-census": 32,
 }
 
+# The Mac Mini handoff (docs/mini-migration/TASKBOOK.md §4.7). Once the
+# handoff mode is "live" these tasks run on the Mini, not in this crontab:
+# EC2 watches the receipt each one sends back (gap in days as above), and the
+# EC2 crontab must no longer carry them -- a copy left there means both
+# machines run the job. gmia-fetcher-health stays in both lists: the Mini
+# probes the sites, EC2 runs the store checks, keeps the state and mails.
+# gmia-fetch is the Mini's stages 0-2 (the EC2 half is still gmia-daily).
+MINI_TASKS = {
+    "gmia-fetch": 1.5, "gmia-nightly-test": 1.5, "gmia-fetcher-health": 1.5,
+    "gmia-content-audit": 8, "gmia-ab-gate": 8,
+}
+MOVED_FROM_EC2 = ("gmia-nightly-test", "gmia-content-audit", "gmia-ab-gate")
+# The snapshot export runs on EC2 whenever the handoff is not off (shadow or live).
+HANDOFF_EC2_JOBS = {"gmia-handoff-export": 1.5}
+MISSING_NIGHTS_ESCALATE = 2
+
 OK, STALE, BAIL = "OK", "STALE", "BAIL"
 
 # Markers that mean "a run fired but produced nothing" — the silent-no-op smell.
@@ -481,28 +497,139 @@ def check_ops(now: datetime, rows: Optional[list[dict]] = None) -> list[dict]:
     return verdicts
 
 
+def handoff_mode() -> str:
+    """The handoff mode; an unreadable state reads as "off" and is reported
+    by check_handoff."""
+    try:
+        return _handoff().load_enable(_handoff().handoff_root())["mode"]
+    except Exception:  # noqa: BLE001
+        return "off"
+
+
+def _handoff():
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    import handoff_common
+    return handoff_common
+
+
+def expected_jobs(mode: str) -> dict[str, float]:
+    """The EC2 cron jobs this audit expects for a handoff mode."""
+    jobs = dict(EXPECTED_JOBS)
+    if mode in ("shadow", "live"):
+        jobs.update(HANDOFF_EC2_JOBS)
+    if mode == "live":
+        for job in MOVED_FROM_EC2:
+            jobs.pop(job, None)
+    return jobs
+
+
+def receipt_problems(receipts: dict[str, list[dict]], now: datetime) -> list[dict]:
+    """Verdicts for the Mini's tasks from their newest receipt (§4.7):
+    none within the task's gap -> STALE; a non-zero exit or a timeout -> BAIL.
+    Only runs that are due are judged: a gap that has not elapsed is OK."""
+    out = []
+    for task, gap in MINI_TASKS.items():
+        recs = sorted(receipts.get(task, []), key=lambda r: str(r.get("finished_at", "")))
+        last = recs[-1] if recs else None
+        status, age = classify_staleness(now, parse_iso(str((last or {}).get("finished_at", ""))), gap)
+        if status == STALE:
+            out.append(_verdict(f"mini:{task}", STALE,
+                                "no receipt on record" if age is None
+                                else f"last receipt {age:.1f}d ago (>{gap:g}d)", age))
+            continue
+        if last.get("exit_code") != 0 or last.get("timed_out"):
+            out.append(_verdict(f"mini:{task}", BAIL,
+                                f"run {last.get('run_id')} exit={last.get('exit_code')} "
+                                f"timed_out={bool(last.get('timed_out'))}",
+                                key=f"mini:{task}:{last.get('run_id')}"))
+        else:
+            out.append(_verdict(f"mini:{task}", OK, f"last receipt {age:.1f}d ago, exit 0", age))
+    return out
+
+
+def _read_receipts(root: Path) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    base = root / "inbox" / "reports"
+    for task in MINI_TASKS:
+        d = base / task
+        if not d.is_dir():
+            continue
+        for run in d.iterdir():
+            if run.name.startswith("."):
+                continue
+            try:
+                rec = json.loads((run / "receipt.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                rec = {"run_id": run.name, "exit_code": None, "finished_at": "",
+                       "detail": "receipt unreadable"}
+            rec.setdefault("run_id", run.name)
+            out.setdefault(task, []).append(rec)
+    return out
+
+
+def missing_nights(nights: dict) -> int:
+    streak = 0
+    for d in sorted(nights, reverse=True):
+        if nights[d] == "imported":
+            break
+        streak += 1
+    return streak
+
+
+def check_handoff(now: datetime) -> list[dict]:
+    """Receipts of the Mini's tasks and nights without a batch; only when live."""
+    try:
+        hc = _handoff()
+        root = hc.handoff_root()
+        enable = hc.load_enable(root)
+    except Exception as exc:  # noqa: BLE001
+        return [_verdict("handoff", BAIL, f"handoff state unreadable: {type(exc).__name__}: {exc}")]
+    if enable["mode"] != "live":
+        return []
+    out = receipt_problems(_read_receipts(root), now)
+    try:
+        nights = hc.read_json(root / "state" / "nights.json", default={})
+    except Exception as exc:  # noqa: BLE001
+        out.append(_verdict("handoff:batches", BAIL, f"nights.json unreadable: {exc}"))
+        return out
+    streak = missing_nights(nights)
+    if streak >= MISSING_NIGHTS_ESCALATE:
+        out.append(_verdict("handoff:batches", BAIL,
+                            f"{streak} nights in a row without a Mini batch (escalation, §7)",
+                            key=f"handoff:batches:{streak}"))
+    return out
+
+
 def check_jobs_ran(now: datetime, rows: Optional[list[dict]] = None,
-                   crontab: Optional[str] = "read") -> list[dict]:
+                   crontab: Optional[str] = "read", mode: Optional[str] = None) -> list[dict]:
     """Every expected job ran within its gap, is still in the crontab, and the
     crontab has no gmia job this list does not watch. crontab=None: unreadable
     (skipped, reported)."""
     rows = _read_ops_history() if rows is None else rows
     crontab = _read_crontab() if crontab == "read" else crontab
+    mode = handoff_mode() if mode is None else mode
+    expected = expected_jobs(mode)
     out = [
         _verdict(f"ran:{s['job']}", STALE,
                  ("no run on record" if s["age_days"] is None
                   else f"last run {s['age_days']:.1f}d ago (>{s['gap']:g}d)"),
                  s["age_days"])
-        for s in stale_jobs(rows, EXPECTED_JOBS, now)
+        for s in stale_jobs(rows, expected, now)
     ]
     if crontab is None:
         out.append(_verdict("crontab", STALE, "crontab -l failed; job list not checked"))
         return out
     listed = crontab_jobs(crontab)
-    for job in sorted(set(EXPECTED_JOBS) - listed):
+    for job in sorted(set(expected) - listed):
         out.append(_verdict(f"ran:{job}", STALE, "not in the crontab any more",
                             key=f"ran:{job}:missing"))
-    for job in sorted(listed - set(EXPECTED_JOBS) - {SELF_JOB}):
+    moved = set(MOVED_FROM_EC2) if mode == "live" else set()
+    for job in sorted(listed & moved):
+        out.append(_verdict(f"ran:{job}", BAIL,
+                            "still in the EC2 crontab while the handoff is live: "
+                            "the Mini runs it too", key=f"ran:{job}:twice"))
+    for job in sorted(listed - set(expected) - {SELF_JOB} - moved):
         out.append(_verdict(f"ran:{job}", STALE,
                             "in the crontab but not watched: add it to EXPECTED_JOBS",
                             key=f"ran:{job}:unwatched"))
@@ -521,6 +648,7 @@ def run_audit(now: Optional[datetime] = None) -> list[dict]:
     rows = _read_ops_history()
     verdicts.extend(check_ops(now, rows))
     verdicts.extend(check_jobs_ran(now, rows))
+    verdicts.extend(check_handoff(now))
     return verdicts
 
 

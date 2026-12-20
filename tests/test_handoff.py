@@ -1,0 +1,741 @@
+"""Mac Mini handoff, EC2 side (docs/mini-migration/TASKBOOK.md §4.4-4.11, §6.2).
+
+Every test builds its own handoff root, store and content dir under tmp_path;
+nothing here touches ~/gmia-handoff, data/ or content/ of the checkout.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import sys
+import tarfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "scripts"))
+
+import fetch_articles as fa  # noqa: E402
+import handoff_common as hc  # noqa: E402
+import handoff_export as hx  # noqa: E402
+import handoff_import as hi  # noqa: E402
+import handoff_reports as hr  # noqa: E402
+import jsonl_store  # noqa: E402
+
+BJT = timezone(timedelta(hours=8))
+SRC = {"id": "src-a", "name": "Source A", "short_name": "SrcA", "method": "requests",
+       "url": "https://a.example.com/insights", "expected_hostname": "a.example.com"}
+
+
+def _receiver():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gmia_handoff_receive",
+                                                  REPO / "scripts" / "gmia-handoff-receive.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# ------------------------------------------------------------------ fixtures
+
+@pytest.fixture
+def env(tmp_path):
+    base = tmp_path / "repo"
+    (base / "config").mkdir(parents=True)
+    (base / "data").mkdir()
+    (base / "content").mkdir()
+    (base / "logs").mkdir()
+    (base / "config" / "sources.json").write_text(json.dumps({"sources": [SRC]}))
+    root = tmp_path / "handoff"
+    return base, root
+
+
+def row(aid, **kw):
+    r = {"id": aid, "source_id": "src-a", "source_name": "SrcA", "title": f"Title {aid}",
+         "url": f"https://a.example.com/{aid}", "date": "2026-12-01", "date_raw": "Dec 1, 2026",
+         "fetched_at": "2026-12-01T03:50:00+08:00", "summarized": False}
+    r.update(kw)
+    return r
+
+
+def write_store(base, rows):
+    jsonl_store.rewrite_rows(base / "data" / "articles.jsonl", rows)
+
+
+def read_store(base):
+    rows, damaged = jsonl_store.read_rows(base / "data" / "articles.jsonl")
+    assert damaged == 0
+    return {r["id"]: r for r in rows}
+
+
+def go_live(root):
+    hc.set_mode(root, "live")
+
+
+def issue(root, base, day="20261221"):
+    now = datetime.strptime(day, "%Y%m%d").replace(hour=3, minute=20, tzinfo=BJT)
+    return hx.export(root, base_dir=base, now=now)
+
+
+def make_batch(root, sid, results, kind="main", nn=1, contents=None, stage_status=None,
+               epoch=None, purpose=None, tamper=None, where=None):
+    """A batch directory exactly as the Mini would upload it."""
+    bid = f"B-{sid}-{kind}-{nn:02d}"
+    d = (where or root / "inbox" / "incoming") / bid
+    d.mkdir(parents=True)
+    files = {}
+    lines = [json.dumps(r, ensure_ascii=False) for r in results]
+    (d / "results.jsonl").write_text("".join(line + "\n" for line in lines))
+    files["results.jsonl"] = {"sha256": hc.sha256_file(d / "results.jsonl"), "lines": len(lines)}
+    for name, text in (contents or {}).items():
+        p = d / "content" / name
+        p.parent.mkdir(exist_ok=True)
+        p.write_text(text)
+        files[f"content/{name}"] = {"sha256": hc.sha256_file(p)}
+    snap = {r["snapshot_id"]: r for r in map(json.loads, (root / "state" / "snapshots.jsonl")
+                                             .read_text().splitlines())}.get(sid, {})
+    manifest = {"format": 1, "batch_id": bid, "kind": kind, "snapshot_id": sid,
+                "epoch": snap.get("epoch") if epoch is None else epoch,
+                "purpose": snap.get("purpose") if purpose is None else purpose,
+                "mini_code_sha": "abc", "started_at": "x", "finished_at": "y",
+                "stage_status": stage_status or {"stage0": 0, "stage1": 0, "stage1b": 0, "stage2": 0},
+                "files": files}
+    mbytes = json.dumps(manifest).encode()
+    (d / "manifest.json").write_bytes(mbytes)
+    (d / "DONE").write_text(hc.sha256_bytes(mbytes) + "\n")
+    if tamper:
+        tamper(d)
+    return bid
+
+
+def content_update(aid, text, base=None, status="ok"):
+    after = {"content_status": status, "content_path": f"content/{aid}.txt"}
+    return {"op": "update", "id": aid, "base": {"content_status": "failed"} if base is None else base,
+            "after": after, "content": {"file": f"content/{aid}.txt",
+                                        "sha256": hc.sha256_bytes(text.encode())}}
+
+
+def failed_update(aid, base=None, attempts=1):
+    return {"op": "update", "id": aid, "base": {"content_status": "failed"} if base is None else base,
+            "after": {"content_status": "failed", "content_attempts": attempts,
+                      "content_failure": {"label": "fetch_error"},
+                      "content_retry_after": "2026-12-22T03:50:00+08:00"}}
+
+
+def new_result(aid, url=None, title=None, date="2026-12-20", text=None):
+    url = url or f"https://a.example.com/{aid}"
+    r = row(aid, url=url, title=title or f"Title {aid}", date=date, date_raw=date,
+            fetched_at="2026-12-21T03:50:00+08:00")
+    res = {"op": "new", "id": aid, "listing": {"url": url, "title": r["title"], "date": date,
+                                               "date_raw": date}, "row": r}
+    if text is not None:
+        r.update({"content_status": "ok", "content_path": f"content/{aid}.txt"})
+        res["content"] = {"file": f"content/{aid}.txt", "sha256": hc.sha256_bytes(text.encode())}
+    return res
+
+
+def run(root, base, today="20261221"):
+    return hi.run_import(root, base_dir=base, today=today)
+
+
+# ------------------------------------------------------------------ T5 export
+
+def test_export_does_nothing_while_off(env):
+    base, root = env
+    assert issue(root, base) is None
+    assert not (root / "outbox").exists()
+
+
+def test_export_writes_a_verified_snapshot(env):
+    base, root = env
+    write_store(base, [row("a" * 16, content_status="failed")])
+    (base / "content" / ("b" * 16 + ".txt")).write_text("body")
+    hc.set_mode(root, "shadow")
+    sid = issue(root, base)
+    assert sid == "S20261221-01"
+    d = root / "outbox" / "snapshots" / sid
+    manifest = json.loads((d / "manifest.json").read_text())
+    assert (d / "READY").read_text().strip() == hc.sha256_file(d / "manifest.json")
+    for name, meta in manifest["files"].items():
+        assert hc.sha256_file(d / name) == meta["sha256"]
+    assert manifest["purpose"] == "shadow" and manifest["epoch"] == 1
+    assert json.loads((d / "content-manifest.json").read_text()) == {
+        "b" * 16 + ".txt": hc.sha256_bytes(b"body")}
+    assert (d / "articles.jsonl").read_bytes() == (base / "data" / "articles.jsonl").read_bytes()
+    assert issue(root, base) == "S20261221-02"
+    assert hx.latest_ready(root).name == "S20261221-02"
+
+
+def test_export_keeps_only_the_newest_snapshots(env):
+    base, root = env
+    hc.set_mode(root, "shadow")
+    for _ in range(9):
+        issue(root, base)
+    names = sorted(p.name for p in (root / "outbox" / "snapshots").iterdir())
+    assert len(names) == hx.KEEP_SNAPSHOTS and names[-1] == "S20261221-09"
+
+
+# ------------------------------------------------------------------ T4 import
+
+def _live_with_store(env, rows):
+    base, root = env
+    write_store(base, rows)
+    go_live(root)
+    sid = issue(root, base)
+    return base, root, sid
+
+
+def test_import_applies_content_and_is_idempotent(env):
+    aid = "1" * 16
+    base, root, sid = _live_with_store(env, [row(aid, content_status="failed", summary_en="keep")])
+    make_batch(root, sid, [content_update(aid, "full text")], contents={f"{aid}.txt": "full text"})
+    rc, rep = run(root, base)
+    assert rc == 0 and rep.imported and rep.updated_groups == 1
+    stored = read_store(base)[aid]
+    assert stored["content_status"] == "ok" and stored["summary_en"] == "keep"
+    assert (base / "content" / f"{aid}.txt").read_text() == "full text"
+    first = (base / "data" / "articles.jsonl").read_bytes()
+    ack = json.loads((root / "outbox" / "acks" / f"B-{sid}-main-01.json").read_text())
+    assert ack["status"] == "imported"
+
+    # the Mini did not get the ack and sends the same batch again
+    shutil.copytree(root / "archive" / f"B-{sid}-main-01", root / "inbox" / "incoming" / f"B-{sid}-main-01")
+    rc, rep = run(root, base)
+    assert rep.duplicate == [f"B-{sid}-main-01"] and not rep.imported
+    assert (base / "data" / "articles.jsonl").read_bytes() == first
+
+
+def test_a_batch_applied_twice_changes_nothing(env):
+    """Crash after the rows were written but before the batch was recorded."""
+    aid = "2" * 16
+    base, root, sid = _live_with_store(env, [row(aid, content_status="failed")])
+    bid = make_batch(root, sid, [content_update(aid, "t")], contents={f"{aid}.txt": "t"})
+    batch = hi.load_batch(root / "inbox" / "incoming" / bid)
+    store = base / "data" / "articles.jsonl"
+    hi.apply_batches([batch], store, base / "content", root, base, hi.Report())
+    once = store.read_bytes()
+    rep = hi.Report()
+    hi.apply_batches([batch], store, base / "content", root, base, rep)
+    assert store.read_bytes() == once and rep.updated_groups == 0 and not rep.conflicts
+
+
+def test_summary_and_tag_fields_can_never_be_sent(env):
+    aid = "3" * 16
+    base, root, sid = _live_with_store(env, [row(aid, summary_en="EC2 summary")])
+    bad = {"op": "update", "id": aid, "base": {}, "after": {"summary_en": ""}}
+    make_batch(root, sid, [bad])
+    rc, rep = run(root, base)
+    assert rc == hi.EXIT_REJECTED and rep.rejected
+    assert read_store(base)[aid]["summary_en"] == "EC2 summary"
+
+
+@pytest.mark.parametrize("tamper", [
+    lambda d: (d / "DONE").unlink(),
+    lambda d: (d / "DONE").write_text("0" * 64),
+    lambda d: (d / "results.jsonl").write_text("{}\n"),
+    lambda d: (d / "extra.txt").write_text("x"),
+    lambda d: os.symlink("/etc/passwd", d / "content" / "link"),
+])
+def test_a_damaged_batch_is_kept_not_imported_and_alerts(env, tamper):
+    aid = "4" * 16
+    base, root, sid = _live_with_store(env, [row(aid, content_status="failed")])
+    before = (base / "data" / "articles.jsonl").read_bytes()
+    bid = make_batch(root, sid, [content_update(aid, "t")], contents={f"{aid}.txt": "t"},
+                     tamper=tamper)
+    rc, rep = run(root, base)
+    assert rc == hi.EXIT_REJECTED and rep.rejected[0][0] == bid
+    assert (base / "data" / "articles.jsonl").read_bytes() == before
+    assert (root / "quarantine" / "rejected" / bid).is_dir()
+    assert json.loads((root / "outbox" / "acks" / f"{bid}.json").read_text())["status"] == "rejected"
+
+
+def test_a_content_path_without_its_file_is_rejected(env):
+    aid = "5" * 16
+    base, root, sid = _live_with_store(env, [row(aid, content_status="failed")])
+    res = content_update(aid, "t")
+    del res["content"]
+    make_batch(root, sid, [res])
+    rc, _ = run(root, base)
+    assert rc == hi.EXIT_REJECTED
+
+
+def test_ec2_write_after_the_snapshot_wins(env):
+    """Stage 3 set content_status failed after the snapshot; a late batch from
+    before that must not overwrite EC2's verdict with an old failure record."""
+    aid = "6" * 16
+    base, root, sid = _live_with_store(env, [row(aid)])           # pending at snapshot
+    rows = read_store(base)
+    rows[aid]["content_status"] = "failed"                         # EC2 stage 3 after snapshot
+    rows[aid]["content_path"] = f"content/{aid}.txt"
+    write_store(base, list(rows.values()))
+    make_batch(root, sid, [failed_update(aid, base={})])
+    rc, rep = run(root, base)
+    assert rc == 0 and rep.conflicts and "kept EC2" in rep.conflicts[0]
+    assert read_store(base)[aid]["content_path"] == f"content/{aid}.txt"
+
+
+def test_a_late_full_text_beats_a_newer_failure(env):
+    """r4-01: night 1's batch (ok) arrives after night 2's (failed) was imported."""
+    aid = "7" * 16
+    base, root = env
+    write_store(base, [row(aid)])
+    go_live(root)
+    s1 = issue(root, base, day="20261221")
+    s2 = issue(root, base, day="20261222")
+    make_batch(root, s2, [failed_update(aid, base={})])
+    assert run(root, base, today="20261222")[0] == 0
+    assert read_store(base)[aid]["content_status"] == "failed"
+    make_batch(root, s1, [content_update(aid, "night one", base={})],
+               contents={f"{aid}.txt": "night one"})
+    rc, rep = run(root, base, today="20261223")
+    stored = read_store(base)[aid]
+    assert stored["content_status"] == "ok" and "content_failure" not in stored
+    assert (base / "content" / f"{aid}.txt").read_text() == "night one"
+
+
+def test_in_one_run_the_best_result_wins(env):
+    aid = "8" * 16
+    base, root = env
+    write_store(base, [row(aid)])
+    go_live(root)
+    s1 = issue(root, base, day="20261221")
+    s2 = issue(root, base, day="20261221")
+    make_batch(root, s1, [content_update(aid, "teaser", base={}, status="metadata_only")],
+               contents={f"{aid}.txt": "teaser"})
+    make_batch(root, s2, [failed_update(aid, base={})])
+    run(root, base)
+    assert read_store(base)[aid]["content_status"] == "metadata_only"
+
+
+def test_a_new_article_is_appended_with_its_content(env):
+    base, root, sid = _live_with_store(env, [])
+    aid = fa.article_id("src-a", "https://a.example.com/new-piece")
+    make_batch(root, sid, [new_result(aid, url="https://a.example.com/new-piece", text="body")],
+               contents={f"{aid}.txt": "body"})
+    rc, rep = run(root, base)
+    stored = read_store(base)[aid]
+    assert rc == 0 and rep.new_rows == 1 and stored["summarized"] is False
+    assert stored["content_status"] == "ok" and stored["source_name"] == "SrcA"
+
+
+def test_a_new_id_that_stage_one_would_dedupe_is_not_stored(env):
+    """r4-02: the same article under a renamed slug, already stored on EC2."""
+    old = row("9" * 16, title="Market Outlook", date="2026-12-20")
+    base, root, sid = _live_with_store(env, [old])
+    aid = fa.article_id("src-a", "https://a.example.com/renamed")
+    make_batch(root, sid, [new_result(aid, url="https://a.example.com/renamed",
+                                      title="Market Outlook", date="2026-12-20")])
+    rc, rep = run(root, base)
+    assert rep.new_rows == 0 and aid not in read_store(base)
+    assert "same title and date" in rep.skipped_new[0][1]
+
+
+def test_two_batches_with_the_same_piece_store_it_once(env):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    s1 = issue(root, base)
+    s2 = issue(root, base)
+    a1 = fa.article_id("src-a", "https://a.example.com/x1")
+    a2 = fa.article_id("src-a", "https://a.example.com/x2")
+    make_batch(root, s1, [new_result(a1, url="https://a.example.com/x1", title="Same")])
+    make_batch(root, s2, [new_result(a2, url="https://a.example.com/x2", title="Same")])
+    run(root, base)
+    assert list(read_store(base)) == [a1]
+
+
+def test_an_orphan_file_is_moved_aside_and_replaced(env):
+    """r4-03: content/<id>.txt left by an earlier run, no row points at it."""
+    base, root, sid = _live_with_store(env, [])
+    aid = fa.article_id("src-a", "https://a.example.com/orphan")
+    (base / "content" / f"{aid}.txt").write_text("stale orphan")
+    make_batch(root, sid, [new_result(aid, url="https://a.example.com/orphan", text="fresh")],
+               contents={f"{aid}.txt": "fresh"})
+    rc, rep = run(root, base)
+    assert (base / "content" / f"{aid}.txt").read_text() == "fresh"
+    assert rep.content_quarantined == 1
+    assert any(p.read_text() == "stale orphan" for p in (root / "quarantine" / "content").rglob("*")
+               if p.is_file())
+
+
+def test_a_good_stored_body_is_never_overwritten(env):
+    aid = "a1" * 8
+    base, root, sid = _live_with_store(env, [row(aid, content_status="ok",
+                                                 content_path=f"content/{aid}.txt")])
+    (base / "content" / f"{aid}.txt").write_text("EC2 body")
+    rows = read_store(base)
+    write_store(base, list(rows.values()))
+    # a result claiming the snapshot had it pending (base {}), so ledger/base do not match
+    res = content_update(aid, "other", base={"content_status": "ok",
+                                             "content_path": f"content/{aid}.txt"},
+                         status="metadata_only")
+    make_batch(root, sid, [res], contents={f"{aid}.txt": "other"})
+    rc, rep = run(root, base)
+    assert (base / "content" / f"{aid}.txt").read_text() == "EC2 body"
+    assert read_store(base)[aid]["content_status"] == "ok"
+    assert rep.conflicts
+
+
+def test_a_teaser_an_earlier_import_wrote_is_upgraded_to_full_text(env):
+    aid = "e5" * 8
+    base, root = env
+    write_store(base, [row(aid)])
+    go_live(root)
+    s1 = issue(root, base, day="20261221")
+    make_batch(root, s1, [content_update(aid, "teaser", base={}, status="metadata_only")],
+               contents={f"{aid}.txt": "teaser"})
+    run(root, base, today="20261221")
+    s2 = issue(root, base, day="20261222")
+    snap = {"content_status": "metadata_only", "content_path": f"content/{aid}.txt"}
+    make_batch(root, s2, [content_update(aid, "full", base=snap)], contents={f"{aid}.txt": "full"})
+    run(root, base, today="20261222")
+    assert read_store(base)[aid]["content_status"] == "ok"
+    assert (base / "content" / f"{aid}.txt").read_text() == "full"
+
+
+def test_a_failed_row_gets_its_new_body(env):
+    aid = "b2" * 8
+    base, root, sid = _live_with_store(env, [row(aid, content_status="failed",
+                                                 content_path=f"content/{aid}.txt")])
+    (base / "content" / f"{aid}.txt").write_text("unreadable")
+    res = content_update(aid, "good", base={"content_status": "failed",
+                                            "content_path": f"content/{aid}.txt"})
+    make_batch(root, sid, [res], contents={f"{aid}.txt": "good"})
+    run(root, base)
+    assert (base / "content" / f"{aid}.txt").read_text() == "good"
+    assert read_store(base)[aid]["content_status"] == "ok"
+
+
+def test_batches_of_a_closed_epoch_or_shadow_are_never_imported(env):
+    aid = "c3" * 8
+    base, root, sid = _live_with_store(env, [row(aid, content_status="failed")])
+    hc.set_mode(root, "off")                    # fallback closes the epoch
+    hc.set_mode(root, "live")                   # re-enabled: a new epoch
+    bid = make_batch(root, sid, [content_update(aid, "t")], contents={f"{aid}.txt": "t"})
+    rc, rep = run(root, base)
+    assert rep.disabled == [bid] and read_store(base)[aid]["content_status"] == "failed"
+    assert json.loads((root / "outbox" / "acks" / f"{bid}.json").read_text())["status"] == "disabled"
+    assert (root / "quarantine" / "stale" / bid).is_dir()
+
+
+def test_shadow_batches_go_to_the_shadow_folder(env):
+    base, root = env
+    write_store(base, [])
+    hc.set_mode(root, "shadow")
+    sid = issue(root, base)
+    bid = make_batch(root, sid, [])
+    rc, rep = run(root, base)
+    assert rc == hi.EXIT_NOT_LIVE and rep.disabled == [bid]
+    assert (root / "shadow" / bid).is_dir()
+
+
+def test_a_batch_for_a_snapshot_ec2_never_issued_is_rejected(env):
+    base, root, sid = _live_with_store(env, [])
+    bid = make_batch(root, "S20261220-07", [], epoch=1, purpose="live")
+    rc, rep = run(root, base)
+    assert rc == hi.EXIT_REJECTED and "not issued" in rep.rejected[0][1]
+
+
+def test_no_batch_tonight_alerts_and_two_nights_escalate(env, capsys):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    issue(root, base, day="20261221")
+    assert run(root, base, today="20261221")[0] == hi.EXIT_MISSING
+    issue(root, base, day="20261222")
+    assert run(root, base, today="20261222")[0] == hi.EXIT_MISSING
+    assert "ESCALATION: 2 nights" in capsys.readouterr().out
+
+
+def test_late_batches_are_imported_even_when_tonight_is_missing(env):
+    aid = "d4" * 8
+    base, root = env
+    write_store(base, [row(aid, content_status="failed")])
+    go_live(root)
+    s1 = issue(root, base, day="20261221")
+    issue(root, base, day="20261222")
+    make_batch(root, s1, [content_update(aid, "late")], contents={f"{aid}.txt": "late"})
+    rc, rep = run(root, base, today="20261222")
+    assert rc == hi.EXIT_MISSING and rep.imported
+    assert read_store(base)[aid]["content_status"] == "ok"
+
+
+def test_a_mini_stage_failure_is_imported_but_reported(env):
+    base, root, sid = _live_with_store(env, [])
+    make_batch(root, sid, [], stage_status={"stage0": 0, "stage1": 1, "stage2": 0})
+    rc, rep = run(root, base)
+    assert rc == hi.EXIT_MINI_FAILED and rep.imported
+
+
+def test_side_state_from_an_older_snapshot_does_not_overwrite_newer(env):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    s1 = issue(root, base)
+    s2 = issue(root, base)
+
+    def side(value):
+        def t(d):
+            (d / "side").mkdir()
+            (d / "side" / "inspection_state.json").write_text(json.dumps({"v": value}))
+            m = json.loads((d / "manifest.json").read_text())
+            m["files"]["side/inspection_state.json"] = {
+                "sha256": hc.sha256_file(d / "side" / "inspection_state.json")}
+            mb = json.dumps(m).encode()
+            (d / "manifest.json").write_bytes(mb)
+            (d / "DONE").write_text(hc.sha256_bytes(mb))
+        return t
+
+    make_batch(root, s2, [], tamper=side("new"))
+    run(root, base)
+    make_batch(root, s1, [], tamper=side("old"))
+    run(root, base)
+    assert json.loads((base / "config" / "inspection_state.json").read_text()) == {"v": "new"}
+
+
+# ------------------------------------------------------------------ T6 receiver
+
+def _tar(entries):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, data, kind in entries:
+            info = tarfile.TarInfo(name)
+            if kind == "sym":
+                info.type = tarfile.SYMTYPE
+                info.linkname = data
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    buf.seek(0)
+    return buf
+
+
+def _call(rx, cmd, stdin=b"", root=None, content=None):
+    out = io.BytesIO()
+    stdin = stdin if hasattr(stdin, "read") else io.BytesIO(stdin)
+    rc = rx.dispatch(cmd, stdin, out, root=root, content_dir=content)
+    return rc, out.getvalue()
+
+
+def test_receiver_takes_a_clean_batch(tmp_path):
+    rx = _receiver()
+    bid = "B-S20261221-01-main-01"
+    up = _tar([("manifest.json", b"{}", "f"), ("DONE", b"x", "f"), ("content/a.txt", b"t", "f")])
+    rc, out = _call(rx, f"batch-put {bid}", up, root=tmp_path)
+    assert rc == 0 and out.decode().startswith("OK")
+    assert (tmp_path / "inbox" / "incoming" / bid / "content" / "a.txt").read_bytes() == b"t"
+
+
+@pytest.mark.parametrize("entries", [
+    [("../evil", b"x", "f")],
+    [("/etc/evil", b"x", "f")],
+    [("ok/../../evil", b"x", "f")],
+    [("DONE", b"x", "f"), ("manifest.json", b"{}", "f"), ("l", "/etc/passwd", "sym")],
+    [("manifest.json", b"{}", "f")],                       # no DONE
+    [("DONE", b"x", "f"), ("DONE", b"y", "f"), ("manifest.json", b"{}", "f")],
+])
+def test_receiver_refuses_unsafe_uploads(tmp_path, entries):
+    rx = _receiver()
+    bid = "B-S20261221-01-main-01"
+    rc, out = _call(rx, f"batch-put {bid}", _tar(entries), root=tmp_path)
+    assert rc == 1 and b"REFUSED" in out
+    assert not (tmp_path / "inbox" / "incoming" / bid).exists()
+    assert not (tmp_path.parent / "evil").exists()
+    assert not list((tmp_path / "inbox" / "incoming").glob(".partial-*"))
+
+
+@pytest.mark.parametrize("cmd", ["", "rm -rf /", "batch-put ../x", "snapshot-get S1",
+                                 "batch-put B-S20261221-01-main-01 extra", "report-put evil 20261221T000000Z",
+                                 "snapshot-latest; id"])
+def test_receiver_refuses_anything_else(tmp_path, cmd):
+    rc, out = _call(_receiver(), cmd, root=tmp_path)
+    assert rc == 1 and b"REFUSED" in out
+
+
+def test_receiver_answers_an_already_imported_batch_with_its_ack(tmp_path):
+    rx = _receiver()
+    bid = "B-S20261221-01-main-01"
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "batches.json").write_text(json.dumps({bid: {"status": "imported"}}))
+    rc, out = _call(rx, f"batch-put {bid}", _tar([("DONE", b"x", "f")]), root=tmp_path)
+    assert rc == 0 and out.decode().strip() == "ACK imported"
+
+
+def test_receiver_serves_snapshots_and_content(env):
+    base, root = env
+    (base / "content" / ("e" * 16 + ".txt")).write_text("body")
+    write_store(base, [])
+    hc.set_mode(root, "shadow")
+    sid = issue(root, base)
+    rx = _receiver()
+    rc, out = _call(rx, "snapshot-latest", root=root)
+    assert out.decode().strip() == sid
+    rc, out = _call(rx, f"snapshot-get {sid}", root=root)
+    names = tarfile.open(fileobj=io.BytesIO(out)).getnames()
+    assert {"READY", "manifest.json", "articles.jsonl"} <= set(names)
+    rc, out = _call(rx, "content-get", json.dumps(["e" * 16 + ".txt"]).encode(), root=root,
+                    content=base / "content")
+    t = tarfile.open(fileobj=io.BytesIO(out))
+    assert t.extractfile("e" * 16 + ".txt").read() == b"body"
+    rc, out = _call(rx, "content-get", json.dumps(["../../etc/passwd"]).encode(), root=root,
+                    content=base / "content")
+    assert rc == 1
+
+
+def test_receiver_report_needs_a_receipt(tmp_path):
+    rx = _receiver()
+    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z",
+                    _tar([("ab-gate.jsonl", b"{}\n", "f")]), root=tmp_path)
+    assert rc == 1
+    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z",
+                    _tar([("receipt.json", b'{"exit_code": 0}', "f")]), root=tmp_path)
+    assert rc == 0
+
+
+def test_the_receiver_uses_the_standard_library_only():
+    import ast
+    tree = ast.parse((REPO / "scripts" / "gmia-handoff-receive.py").read_text())
+    mods = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)}
+    mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+    assert mods <= {"__future__", "io", "json", "os", "re", "shutil", "sys", "tarfile", "pathlib",
+                    "hashlib"}
+
+
+# ------------------------------------------------------------------ §4.8b known_block scope
+
+def test_known_block_scoped_to_ec2_does_not_apply_on_the_mini():
+    srcs = [{"id": "p", "known_block": "Decided 2026-12-20: x", "known_block_listing": True,
+             "known_block_env": ["ec2"]},
+            {"id": "q", "known_block": "Decided 2026-10-16: y"}]
+    mini = {s["id"]: s for s in hc.effective_sources(srcs, "mini")}
+    ec2 = {s["id"]: s for s in hc.effective_sources(srcs, "ec2")}
+    assert "known_block" not in mini["p"] and "known_block_listing" not in mini["p"]
+    assert ec2["p"]["known_block"] and mini["q"]["known_block"]
+
+
+def test_run_env_follows_the_handoff_mode(tmp_path, monkeypatch):
+    monkeypatch.delenv("GMIA_RUN_ENV", raising=False)
+    assert hc.run_env(tmp_path) == "ec2"
+    hc.set_mode(tmp_path, "live")
+    assert hc.run_env(tmp_path) == "mini"
+    monkeypatch.setenv("GMIA_RUN_ENV", "ec2")
+    assert hc.run_env(tmp_path) == "ec2"
+
+
+# ------------------------------------------------------------------ T10 monitoring
+
+def test_liveness_expects_the_right_jobs_per_mode():
+    import gmia_liveness_audit as la
+    assert la.expected_jobs("off") == la.EXPECTED_JOBS
+    live = la.expected_jobs("live")
+    assert "gmia-nightly-test" not in live and "gmia-handoff-export" in live
+    assert "gmia-fetcher-health" in live and "gmia-daily" in live
+
+
+def test_liveness_flags_a_moved_job_left_in_the_crontab():
+    import gmia_liveness_audit as la
+    crontab = "\n".join(f"* * * * * ~/cron-wrapper.sh --name {j} -- x"
+                        for j in list(la.expected_jobs("live")) + ["gmia-ab-gate"])
+    out = la.check_jobs_ran(datetime.now(timezone.utc), rows=[], crontab=crontab, mode="live")
+    assert any(v["stage"] == "ran:gmia-ab-gate" and v["status"] == la.BAIL for v in out)
+
+
+def test_liveness_judges_mini_receipts():
+    import gmia_liveness_audit as la
+    now = datetime(2026, 12, 21, 21, 2, tzinfo=timezone.utc)
+    fresh = (now - timedelta(hours=2)).isoformat()
+    receipts = {"gmia-fetch": [{"run_id": "r1", "exit_code": 0, "finished_at": fresh}],
+                "gmia-nightly-test": [{"run_id": "r2", "exit_code": 1, "finished_at": fresh}],
+                "gmia-fetcher-health": [{"run_id": "r3", "exit_code": 0, "timed_out": True,
+                                         "finished_at": fresh}],
+                "gmia-content-audit": [{"run_id": "r4", "exit_code": 0,
+                                        "finished_at": (now - timedelta(days=3)).isoformat()}]}
+    v = {x["stage"]: x["status"] for x in la.receipt_problems(receipts, now)}
+    assert v == {"mini:gmia-fetch": la.OK, "mini:gmia-nightly-test": la.BAIL,
+                 "mini:gmia-fetcher-health": la.BAIL, "mini:gmia-content-audit": la.OK,
+                 "mini:gmia-ab-gate": la.STALE}
+    assert la.missing_nights({"20261220": "imported", "20261221": "missing",
+                              "20261222": "missing"}) == 2
+
+
+def _health():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gfh_handoff", REPO / "scripts" / "gmia-fetcher-health.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _report(root, task, run_id, receipt, files):
+    d = root / "inbox" / "reports" / task / run_id
+    d.mkdir(parents=True)
+    (d / "receipt.json").write_text(json.dumps(receipt))
+    for name, data in files.items():
+        (d / name).write_text(data)
+    return d
+
+
+def test_fetcher_health_reads_the_minis_probe(tmp_path):
+    gfh = _health()
+    now = datetime(2026, 12, 21, 21, 0, tzinfo=timezone.utc)
+    with pytest.raises(gfh.MiniProbeMissing):
+        gfh.load_mini_probe(["a"], root=tmp_path, now=now)
+    probe = {"per_source": {"a": {"status": "OK", "reason": "", "articles_count": 3,
+                                  "content_chars": 9, "most_recent_date": None, "elapsed_ms": 1}},
+             "per_candidate": {}, "runtime_s": 12.5}
+    _report(tmp_path, "gmia-fetcher-health", "20261221T204500Z",
+            {"exit_code": 0, "finished_at": (now - timedelta(minutes=10)).isoformat()},
+            {"site-probe.json": json.dumps(probe)})
+    per, cand, rt, run_id = gfh.load_mini_probe(["a", "b"], root=tmp_path, now=now)
+    assert per["a"]["status"] == "OK" and per["b"]["status"] == "FAIL" and rt == 12.5
+    with pytest.raises(gfh.MiniProbeMissing):
+        gfh.load_mini_probe(["a"], root=tmp_path, now=now + timedelta(hours=7))
+
+
+def test_reports_append_ab_rows_and_mail_audit_alerts(env):
+    base, root = env
+    _report(root, "gmia-ab-gate", "20261221T232000Z", {"exit_code": 0},
+            {"ab-gate.jsonl": json.dumps({"at": "x", "disagreed": []}) + "\n"})
+    results = [{"source_id": "src-a", "id": "1" * 16, "title": "t", "url": "u",
+                "findings": ["now_failing"], "label": "fetch_error", "detail": "d"}]
+    _report(root, "gmia-content-audit", "20261220T220500Z", {"exit_code": 0},
+            {"content-audit-20261221-0605.json": json.dumps(
+                {"at": "x", "sources_audited": 1, "alerts": 1, "skipped_gone": 0,
+                 "results": results})})
+    (base / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "content_audit.py", base / "scripts" / "content_audit.py")
+    sent = []
+    assert hr.run(root, base_dir=base, send=lambda ca, body, subj: sent.append(subj) or True) == 0
+    assert len(jsonl_store.read_rows(base / "data" / "ab-gate.jsonl")[0]) == 1
+    assert sent and "1 篇需要处理" in sent[0]
+    assert (base / "logs" / "content-audit" / "content-audit-20261221-0605.json").exists()
+    assert hr.run(root, base_dir=base, send=lambda *a: sent.append("again") or True) == 0
+    assert sent.count("again") == 0
+
+
+def test_a_failed_audit_mail_is_retried(env):
+    base, root = env
+    results = [{"source_id": "src-a", "findings": ["now_failing"], "label": "x", "detail": "d"}]
+    _report(root, "gmia-content-audit", "20261220T220500Z", {"exit_code": 0},
+            {"content-audit-20261221-0605.json": json.dumps({"results": results})})
+    (base / "scripts").mkdir()
+    shutil.copy(REPO / "scripts" / "content_audit.py", base / "scripts" / "content_audit.py")
+    assert hr.run(root, base_dir=base, send=lambda *a: False) == 1
+    sent = []
+    assert hr.run(root, base_dir=base, send=lambda ca, b, s: sent.append(s) or True) == 0
+    assert sent
+
+
+def test_pipeline_from_mini_imports_then_gates_stage_three():
+    text = (REPO / "run_pipeline.sh").read_text()
+    branch = text[text.index('python3 handoff_import.py'):]
+    assert branch.index("import_rc=$?") < branch.index("python3 analyze_articles.py")
+    assert 'if [[ $import_rc -eq 0 ]]; then' in branch
+    # stages 1-2 never run in the --from-mini branch
+    assert "fetch_articles.py" not in branch.split("fi\n\n")[0]

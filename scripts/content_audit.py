@@ -294,7 +294,8 @@ def run_audit(per_source: int = PER_SOURCE) -> tuple[list, int]:
     import fetch_content as fc
 
     rows = [json.loads(l) for l in DATA_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
-    sources = json.loads(SOURCES_FILE.read_text())["sources"]
+    import handoff_common
+    sources = handoff_common.effective_sources(json.loads(SOURCES_FILE.read_text())["sources"])
     configured = {s["id"] for s in sources}
     root = logging.getLogger()
     for h in list(root.handlers):          # the audit must not write the pipeline's logs

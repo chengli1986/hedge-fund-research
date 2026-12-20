@@ -134,8 +134,17 @@ def load_env() -> dict[str, str]:
 
 
 def load_sources() -> list[dict]:
+    """sources.json with known_block scoped to where the probes ran (§4.8b)."""
     data = json.loads(SOURCES_FILE.read_text())
-    return data.get("sources", [])
+    return _handoff().effective_sources(data.get("sources", []))
+
+
+def _handoff():
+    import sys as _sys
+    if str(BASE_DIR) not in _sys.path:
+        _sys.path.insert(0, str(BASE_DIR))
+    import handoff_common
+    return handoff_common
 
 
 def _preserve_unreadable_state(exc: Exception) -> None:
@@ -1744,6 +1753,54 @@ def print_candidate_report(per_candidate: dict[str, dict]) -> None:
 
 # ── entry point ──────────────────────────────────────────────────────────────
 
+MINI_PROBE_MAX_AGE_HOURS = 6
+
+
+class MiniProbeMissing(Exception):
+    pass
+
+
+def write_site_probe(out_dir: Path, per_source: dict, per_candidate: dict, runtime_s: float) -> None:
+    """The Mini's half: raw probe results, before any known_block/grace rule
+    (EC2 applies those with its own config and state)."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "site-probe.json").write_text(json.dumps(
+        {"at": now_iso(), "runtime_s": runtime_s, "per_source": per_source,
+         "per_candidate": per_candidate}, ensure_ascii=False, indent=1, default=str))
+
+
+def load_mini_probe(source_ids: list[str], root: Path | None = None, now: datetime | None = None):
+    """(per_source, per_candidate, runtime_s, run_id) from the newest Mini
+    report whose receipt says it finished (exit 0, not timed out) within
+    MINI_PROBE_MAX_AGE_HOURS. A source the report does not cover is a FAIL,
+    never silently healthy."""
+    hc = _handoff()
+    root = root or hc.handoff_root()
+    base = root / "inbox" / "reports" / "gmia-fetcher-health"
+    runs = sorted((p for p in base.iterdir() if hc.RUN_ID_RE.match(p.name)), reverse=True) \
+        if base.is_dir() else []
+    if not runs:
+        raise MiniProbeMissing("no report received")
+    run = runs[0]
+    receipt = json.loads((run / "receipt.json").read_text(encoding="utf-8"))
+    if receipt.get("exit_code") != 0 or receipt.get("timed_out"):
+        raise MiniProbeMissing(f"run {run.name} exit={receipt.get('exit_code')} "
+                               f"timed_out={receipt.get('timed_out')}")
+    finished = datetime.fromisoformat(receipt["finished_at"])
+    age_h = ((now or datetime.now(timezone.utc)) - finished).total_seconds() / 3600
+    if age_h > MINI_PROBE_MAX_AGE_HOURS:
+        raise MiniProbeMissing(f"newest report {run.name} is {age_h:.1f}h old")
+    data = json.loads((run / "site-probe.json").read_text(encoding="utf-8"))
+    per_source = data.get("per_source") or {}
+    for sid in source_ids:
+        per_source.setdefault(sid, {"status": "FAIL", "reason": "not probed by the Mini",
+                                    "articles_count": 0, "content_chars": 0,
+                                    "most_recent_date": None, "elapsed_ms": 0})
+    return ({sid: per_source[sid] for sid in source_ids}, data.get("per_candidate") or {},
+            float(data.get("runtime_s") or 0.0), run.name)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="GMIA fetcher health check")
     parser.add_argument("--email", action="store_true",
@@ -1758,7 +1815,18 @@ def main() -> int:
     parser.add_argument("--include-validated", action="store_true",
                         help="also probe URL liveness of validated candidates "
                              "(catches the 'status=visitable but URL is 404' bug)")
+    # The Mac Mini handoff (docs/mini-migration/TASKBOOK.md §4.7): the probes
+    # that visit fund sites run on the Mini, everything that reads the store,
+    # keeps the state and sends mail stays on EC2 with the real library.
+    parser.add_argument("--site-only", metavar="DIR", type=Path, default=None,
+                        help="(Mini) probe only; write the raw results to DIR, "
+                             "no state, no store checks, no email")
+    parser.add_argument("--from-mini", action="store_true",
+                        help="(EC2) take the probe results from the newest Mini report "
+                             "instead of probing, then run the store checks, state and email")
     args = parser.parse_args()
+    if args.site_only and args.from_mini:
+        parser.error("--site-only and --from-mini exclude each other")
 
     sources = load_sources()
     if args.source:
@@ -1769,7 +1837,22 @@ def main() -> int:
 
     started = time.monotonic()
     per_source: dict[str, dict] = {}
-    for src in sources:
+    per_candidate: dict[str, dict] = {}
+    mini_runtime = None
+    mini_missing = False
+    if args.from_mini:
+        try:
+            per_source, per_candidate, mini_runtime, mini_run = load_mini_probe(
+                [s["id"] for s in sources])
+        except MiniProbeMissing as exc:
+            # No per-source verdicts tonight (the state keeps yesterday's);
+            # the store checks below still run and the job exits 1, so
+            # cron-wrapper mails it.
+            print(f"ALERT: no usable site-side probe from the Mini: {exc}")
+            mini_missing = True
+        else:
+            print(f"site-side probe from the Mini: run {mini_run}")
+    for src in ([] if args.from_mini else sources):
         sid = src["id"]
         try:
             per_source[sid] = probe_source(src)
@@ -1784,7 +1867,15 @@ def main() -> int:
                 "elapsed_ms": 0,
             }
 
-    total_runtime_s = time.monotonic() - started
+    total_runtime_s = mini_runtime if mini_runtime is not None else time.monotonic() - started
+    if args.site_only:
+        if args.include_validated:
+            for c in load_validated_candidates():
+                per_candidate[c["id"]] = probe_candidate_url(c)
+        write_site_probe(args.site_only, per_source, per_candidate, total_runtime_s)
+        print(f"site-side probe written to {args.site_only} ({len(per_source)} sources, "
+              f"{len(per_candidate)} candidates)")
+        return 0
     apply_known_blocks(per_source, sources)
     apply_known_media_mix(per_source, sources)
     # Before the console report and the --source return, so every view agrees.
@@ -1826,8 +1917,7 @@ def main() -> int:
     # Validated-candidate URL probes (decoupled from production source state /
     # email logic): purely informational, but a FAIL bumps the script's exit
     # code so the cron-wrapper escalates via its standard non-zero alert path.
-    per_candidate: dict[str, dict] = {}
-    if args.include_validated:
+    if args.include_validated and not args.from_mini:
         for c in load_validated_candidates():
             per_candidate[c["id"]] = probe_candidate_url(c)
         print_candidate_report(per_candidate)
@@ -1848,6 +1938,11 @@ def main() -> int:
               + ", ".join(fresh_orphans[:5]))
 
     next_state = merge_into_state(prev_state, per_source)
+    if mini_missing:
+        # Nothing was probed: keep every source's record as it was rather
+        # than writing a state with no sources (which would reset the
+        # consecutive-failure counts and the zero-fetch history).
+        next_state["sources"] = dict((prev_state or {}).get("sources", {}))
     next_state["orphans"] = stored_orphans
     if not args.dry_run and not args.test_email:
         save_state(next_state)
@@ -1886,7 +1981,7 @@ def main() -> int:
     # config and on any SMTP exception, and that return used to be discarded:
     # a detected problem whose email never left the box reached nobody, while
     # cron-wrapper saw exit 0 and called the night healthy.
-    return 1 if (alerts["failing"] or candidate_fail or email_failed) else 0
+    return 1 if (alerts["failing"] or candidate_fail or email_failed or mini_missing) else 0
 
 
 if __name__ == "__main__":
