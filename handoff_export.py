@@ -10,6 +10,12 @@ copy -- so it carries everything stages 0-2 read:
                             the Mini never takes source config from GitHub)
     entrypoints.json        config/entrypoints.json (stage 1 picks the active URL)
     inspection_state.json   config/inspection_state.json (stage 1 metrics), if any
+    fund_candidates.json    config/fund_candidates.json as EC2 has it (the health
+                            probe's --include-validated reads it; EC2's copy is
+                            the effective one, like sources.json), if any
+    ab-gate.jsonl           data/ab-gate.jsonl: the A/B gate's history, so the
+                            Mini judges "failed last time too" against EC2's one
+                            record and keeps none of its own, if any
     audit-baseline/*.txt    the weekly content audit's accepted baselines
     content-manifest.json   {name: sha256} of content/*.txt -- the Mini syncs its
                             read-only mirror against this (receiver content-delta)
@@ -105,12 +111,18 @@ def export(root: Path, base_dir: Path = BASE_DIR, now=None, keep: int = KEEP_SNA
 
             for name, src in (("sources.json", "config/sources.json"),
                               ("entrypoints.json", "config/entrypoints.json"),
-                              ("inspection_state.json", "config/inspection_state.json")):
+                              ("inspection_state.json", "config/inspection_state.json"),
+                              ("fund_candidates.json", "config/fund_candidates.json")):
                 p = base_dir / src
                 if p.exists():
                     put(name, p.read_bytes())
                 elif name == "sources.json":
                     raise FileNotFoundError(p)
+
+            ab = base_dir / "data" / "ab-gate.jsonl"
+            if ab.exists():
+                with jsonl_store.file_lock(ab, exclusive=False):
+                    put("ab-gate.jsonl", ab.read_bytes())
 
             baseline = base_dir / "logs" / "content-audit" / "baseline"
             if baseline.is_dir():

@@ -29,6 +29,8 @@
 | `sources.json` | EC2 当前生效的 `config/sources.json`（Mini **只用这份**，不从 GitHub 取源配置） |
 | `entrypoints.json` | `config/entrypoints.json` |
 | `inspection_state.json` | `config/inspection_state.json`（有则带） |
+| `fund_candidates.json` | `config/fund_candidates.json`（有则带）：健康探针 `--include-validated` 读它；Mini 放到工作目录 `config/`，不用 git 版本 |
+| `ab-gate.jsonl` | `data/ab-gate.jsonl`（有则带）：A/B 闸门历史；Mini 每次跑前放到工作目录 `data/`，跑完只回传本次新追加的行，自己不长期保留历史 |
 | `audit-baseline/*.txt` | 正文周审已接受基线 |
 | `content-manifest.json` | `{文件名: sha256}`，EC2 `content/*.txt` 全量清单 |
 | `pending-content.json` | EC2 判定的待抓正文 ID（仅提示，Mini 在 Stage 1/1b 后自行重算） |
