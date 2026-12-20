@@ -2,41 +2,40 @@
 
 ## §0 当前进度
 - 12-20 用户定：做影子期监测，写小任务书并入现有计划，交 Codex 审，无阻断即开发（MINI-WEBDEV 起草，分支 `feat/shadow-monitor`，基于 main bf1ca8c）。
-- 下一步：Codex 审本任务书（第 1 轮）。部署与 EC2 crontab 须用户当次同意。
+- v0.1 Codex 第 1 轮（sol high，803,755 tok）：需修改，阻断 9 条。v0.2 处理：多数按最小修法改口径；**砍掉自动判定 §6.1 四关**（sm1-09），日报只给每晚事实，四关由人看 5 晚日报判（处理表见 §8）。
+- 下一步：Codex 第 2 轮（核对式）。部署与 EC2 crontab 须用户当次同意。
 
 ## §1 背景与目标
-影子期（TASKBOOK §6.1，至少 5 晚）Mini 每晚抓取并交批次，EC2 只收进 `~/gmia-handoff/shadow/`、不导入，**也不告警**：`gmia_liveness_audit.check_handoff` 只在 live 模式看回执与缺批次，影子期 Mini 没跑、批次没到、回执报错，都没人知道。现在靠两个会话的人工核对（04:36、04:41），会话一关就没了。
+影子期（TASKBOOK §6.1，至少 5 晚）Mini 每晚抓取并交批次，EC2 只收进 `~/gmia-handoff/shadow/`、不导入，**也不告警**：`gmia_liveness_audit.check_handoff` 只在 live 模式看回执与缺批次。现在靠两个会话的人工核对，会话一关就没了。
 
-目标：影子期每天早上**一封邮件**，告诉用户「昨晚 Mini 正常没有」，并攒下 §6.1 切换所需的逐源对比。
+目标：影子期每天早上**一封邮件**，告诉用户「昨晚 Mini 正常没有」，并列出 §6.1 判断要用的逐源事实。**脚本不替人判 §6.1 是否通过**。
 
-用户能看到的：每天北京时间 05:05 左右收到一封「GMIA 影子期日报」，标题前缀 `[正常]` 或 `[异常]`；正文三段：
-1. 运转：快照、批次、回执逐项 ✅/❌；
-2. 逐源对比：每个源 EC2 与 Mini 当晚新增文章数、正文成功数、Mini 少抓的 ID；
-3. §6.1 进度：已过几晚、四个关各自累计结果。
+用户能看到的：每天北京时间 05:05 左右收到「GMIA 影子期日报」，标题前缀 `[正常]` / `[异常]` / `[未核实]`；正文两段：
+1. 运转：快照、批次、阶段、回执、拒收逐项 ✅/❌/未核实；
+2. 逐源事实：每个源 EC2 与 Mini 当晚新增文章 ID 的双向差集、正文 ok 数；PIMCO、Rothschild、Cohen & Steers 三源 Mini 列表条数。
 
 ## §2 范围（做 / 不做）
 **做（一个新脚本 `scripts/gmia_shadow_check.py` ＋ EC2 一条 cron）：**
-- 只在交接模式为 `shadow` 时工作；`off`/`live` 时什么都不做、退出 0（live 后由现有 liveness audit 接手回执与缺批次告警，§4.7 已实现）。
-- 运转检查（当晚 = 北京业务日 `hc.business_date`）：
-  - a. 当晚快照：`outbox/snapshots/S<今天>-NN` 有 READY；
-  - b. 当晚主批次：`shadow/` 下有 `B-<当晚快照>-main-*`，登记表状态为 disabled 且 detail 含 `purpose=shadow`；记到达时间（目录 mtime 或登记表 at），是否早于 04:25；
-  - c. 批次里 Mini 报的各阶段退出码（manifest 的 stage_status）是否全为 0、有无超时；
-  - d. 回执：用 `gmia_liveness_audit.receipt_problems` 的判定口径，读本期（epoch 与 purpose=shadow 一致）的回执；当晚应到的日任务（nightly-test、fetch、fetcher-health）缺失或非 0 → 异常；周任务只在到期日判；
-  - e. 当晚有无 rejected 批次（`inbox` 拒收记录）。
-- 逐源对比（同一快照为基线，§6.1「记快照 ID」）：
-  - Mini 当晚新增 = 批次 results.jsonl 中 `base` 为空（快照里没有）的行，按 source 分组；
-  - EC2 当晚新增 = EC2 `data/articles.jsonl` 中 id 不在该快照 articles.jsonl、且 `fetched_at` 落在当晚（快照时间 ~ 07:20 BJT）的行，按 source 分组；
-  - 每源列：EC2 新增数、Mini 新增数、Mini 少抓的 ID（EC2 有、Mini 无）与多抓的 ID；正文 ok 数（两边各自 content_status）；
-  - PIMCO、Rothschild、Cohen & Steers 三源单列「Mini 列表有无结果」（§6.1 第 2 关；判定口径：该源在 Mini 批次 side 或 stage 日志里列表返回 >0 条，若批次无此信息则按「当晚新增 >0 或 health 回执里该源 listing ok」，以实现时能拿到的为准，并在邮件注明口径）。
-- §6.1 累计：本脚本每晚把当晚结论追加到 `~/gmia-handoff/state/shadow-nights.jsonl`（一行一晚，可重跑覆盖同一晚），邮件末尾汇总已过几晚与四关结果。
-- 发信：复用 `scripts/gmia-fetcher-health.py` 的 `send_email`（EC2 现有 SMTP 配置）；发信失败退出 2（cron-wrapper 记录），检查本身崩溃退出 1。
-- cron：EC2 北京时间每天 05:05（04:25 导入、04:30 health 之后，留 35 分钟给 health 回执）；影子期结束（切 live）时由切换步骤删除这一行。
+- 先读 `state/enable.json`：模式不是 `shadow` → 什么都不做、退出 0（live 后由 liveness audit 接手，§4.7）。记下当前 `epoch`。
+- 当晚 = `hc.business_date(now)`（北京日期）。
+- **a. 当晚快照**：在 `outbox/snapshots/` 里找业务日为当晚、manifest `purpose=shadow`、`epoch`=当前、READY 内容等于 manifest sha256 的快照；多份取最新序号，其余列出。找不到 → 异常。
+- **b. 当晚主批次**：按 batch manifest 的 `snapshot_id` 精确匹配 a 的快照，看它在哪：`shadow/`（已归档）、`inbox/incoming/`（已收待判）、都没有（未见完整包）。日报只报这三种状态和 Mini 封包时刻（manifest `finished_at`）；**不从 EC2 文件时间推断是否早于 04:25**。05:05 时仍「未见完整包」→ 异常；「已收待判」→ 异常（04:25 的导入没处理到它）。多份主批全部列出，用于对比的是序号最大的一份。
+- **c. 阶段**：主批 manifest `stage_status`。`stage0` 为 255（本周未到例行检查）视为跳过；`stage1`、`stage1b`、`stage2` 缺值、非 0 或 124（超时）→ 异常。
+- **d. 回执**：直接读 `inbox/reports/gmia-<task>/*/receipt.json`，只认 `purpose=shadow` 且 `epoch`=当前的；**不复用** `_read_receipts`/`receipt_problems`（它们只认 live、且按 1.5 天间隔）。日任务 `gmia-nightly-test`、`gmia-fetch`、`gmia-fetcher-health`：要求有一份 `started_at` 落在当晚北京 03:00–05:05 的回执；缺、`exit_code`≠0 或 `timed_out` → 异常。周任务 `gmia-content-audit`（周日 06:05）、`gmia-ab-gate`（周一 07:20）：在计划时刻之后的第一封日报里查上一个计划时刻起的回执，同样判。
+- **e. 拒收**：`state/batches.json` 里 `status=rejected` 且 `at` 在过去 24 小时内的全部条目（含旧快照、recovery）→ 异常并列出。接收端当场 `REFUSED`（未落地）的包 EC2 无持久记录，日报注明此限制。
+- **逐源事实**（以 a 的快照为基线）：
+  - Mini 当晚新增 = 主批 `results.jsonl` 中 `op=new` 且 id 不在快照 `articles.jsonl` 的行，按 `row.source_id` 分组；正文 ok = 其中 `row.content_status == "ok"`。
+  - EC2 当晚新增：从 `~/logs/ops-status.jsonl` 取当晚 `gmia-daily` 运行记录（结束 `ts` 与 `duration`），窗口 = [快照 `issued_at`, 该次运行结束]；取正式库 `data/articles.jsonl` 中 id 不在快照、`fetched_at` 落在窗口内的行，按 `source_id` 分组。当晚无 gmia-daily 记录、exit≠0 或窗口起点晚于运行开始（快照导出与 Stage 1 重叠）→ 该晚逐源对比标「未核实」。EC2 正文 ok 注明「取自 05:05 时的正式库」。
+  - 每源列：两边新增数、EC2 有 Mini 无的 ID、Mini 有 EC2 无的 ID、两边正文 ok 数。差集只列不判。
+  - 三源列表条数：主批 `side/inspection_state.json` 中该源 `last_article_count`，仅当其 `last_inspected_at` 晚于该快照 `issued_at`；否则「未核实」。健康回执 `site-probe.json` 的同源 `articles_count` 另列一栏，不合并。
+- **每晚记录**：把当晚结果（epoch、业务日、快照 ID、主批 ID、各项状态、逐源差集）写到 `state/shadow-nights/<epoch>-<业务日>.json`（覆盖写，重跑同一晚不累加）。邮件末尾列出本期已记录的各晚标题行，供人判 §6.1。
+- **发信**：复用 `scripts/gmia-fetcher-health.py` 的 `send_email`；发信失败退出 2，脚本崩溃退出 1。
+- **cron**：EC2 北京时间每天 05:05，cron-wrapper 任务名 `mini-shadow-report`（不以 `gmia` 开头，免得 liveness audit 把它当成未登记的 gmia 任务报 STALE，sm1-10）；切 live 时由切换步骤删掉这一行。
 
 **不做：**
-- 不改 Mini 侧代码，不改导入/导出逻辑，不改 liveness audit 的 live 行为。
-- 不做网页看板、不做手机推送；不自动重跑、不自动回退。
-- 不判断「Mini 为什么少抓」（只列 ID，人工看）。
-- 不把影子数据写进文章库。
+- **不自动判定 §6.1 四关**（launchd 触发、有界面启动、准时完成、ID 不少于 EC2）：证据有一部分只在 Mini 本地或要人工判断，由人看 5 晚日报与 Mini 侧核对来定。
+- 不改 Mini 侧代码，不改导入/导出/接收逻辑，不改 liveness audit。
+- 不做网页、推送、自动重跑、自动回退；不把影子数据写进文章库。
 
 ## §3 已定决定
 - 放在 EC2 不放 Mini：EC2 有邮件配置；Mini 不存邮件密码；Mini 整机趴下时只有 EC2 能发现「没批次」。
@@ -44,10 +43,10 @@
 - 切 live 后本脚本停用，Mini 的回执与缺批次告警由现有 `gmia_liveness_audit`（live 模式，§4.7）负责。
 
 ## §4 最小可交付与验收
-1. 离线测试：用临时 HANDOFF_ROOT 造一晚完整数据（快照＋shadow 批次＋回执＋EC2 文章库），日报 `[正常]`，逐源数字与造的数据一致；
-2. 各缺一项（无快照 / 无批次 / 批次晚于 04:25 / stage 非 0 / 回执缺或非 0 / 有拒收）各得 `[异常]` 且正文点名；
-3. 模式 off/live：不发信、退出 0；
-4. 发信失败退出 2；同一晚重跑不重复累计；
+1. 离线测试：用临时 HANDOFF_ROOT 造一晚完整数据（快照＋shadow 主批＋三个日任务回执＋ops-status 记录＋EC2 文章库），日报 `[正常]`，逐源差集与造的数据一致；`op=update` 的旧文不计入新增；
+2. 各出一项问题各得 `[异常]` 且正文点名：无当晚快照 / 未见主批 / 主批仍在 incoming / stage1 非 0 / stage0=255 **不**算异常 / 昨晚有回执但今晚缺 / 回执非 0 或超时 / 24 小时内有拒收；
+3. 无 gmia-daily 记录时逐源对比为「未核实」；三源 `last_inspected_at` 早于快照时为「未核实」；
+4. 模式 off/live：不发信、退出 0；发信失败退出 2；同一晚重跑覆盖同一文件；
 5. 部署后第一封真实日报用户收到，内容与当晚两会话人工核对一致。
 
 ## §5 影响面、风险与回退
@@ -57,7 +56,26 @@
 
 ## §6 已知限制
 - 05:05 才发信：当晚 03:45 起的问题最晚约 1 小时 20 分钟后才知道；影子期不影响线上，可接受。
-- EC2 当晚新增按 `fetched_at` 窗口取，EC2 Stage 1 若跨过 07:20 会少算（目前 32 分钟内跑完）。
+- 不判「批次是否早于 04:25 到达」：EC2 没有可靠的到达时刻，只报 Mini 封包时刻与 05:05 时的位置。
+- 接收端当场拒绝（未落地）的包 EC2 无记录，日报看不到；Mini 侧日志可见。
+- EC2 正文 ok 数取 05:05 时的正式库，Stage 3 之后的状态变化会算进去。
 
 ## §7 待定问题
 - 「Jobs Monitor」：用户问切换后能否由 Jobs Monitor 监控 Mini 的定时任务。现有的是 `gmia_liveness_audit`（live 模式已看 Mini 回执与缺批次，发邮件）。Jobs Monitor 指什么、是否另一个系统，**未核**，待 ec2-health 确认后再定是否把 Mini 任务接进去（不在本任务书范围）。
+
+## §8 审核处理记录
+### 第 1 轮（sol high，审 13a58ea）：需修改，阻断 9 条
+**本轮离交付近了哪一步：** 每项检查都对上了 EC2 上真实存在的文件和字段；去掉一个做不准的自动判定，脚本范围变小。
+
+| 编号 | Codex | 我重判 | 处理 |
+|---|---|---|---|
+| sm1-01 快照与主批靠日期关联 | 阻断 | 阻断（会拿错基线） | 按业务日＋purpose＋epoch＋READY 选快照，主批按 manifest snapshot_id 精确匹配 |
+| sm1-02 用文件时间判 04:25 | 阻断 | 阻断（迟包可能报正常） | 不再判到达时刻；只报 Mini 封包时刻和 05:05 时的位置（shadow / incoming / 未见） |
+| sm1-03 stage0=255 会误报 | 阻断 | 阻断（每晚误报） | stage0=255 视为跳过；1/1b/2 非 0 或 124 → 异常 |
+| sm1-04 复用 live 回执判定 | 阻断 | 阻断（昨晚成功掩盖今晚缺失） | 直接读 shadow 本期回执，按当晚 03:00–05:05 窗口；周任务到期后首封查 |
+| sm1-05 拒收记录位置错 | 阻断 | 阻断（坏包漏报） | 读 batches.json 24 小时内 rejected；接收端当场拒绝记已知限制 |
+| sm1-06 用空 base 判新增 | 阻断 | 阻断（多算新增） | 只计 op=new 且不在快照的行 |
+| sm1-07 EC2 窗口混入别的运行 | 阻断 | 阻断（对比失真） | 用 ops-status 当晚 gmia-daily 记录定窗口；无记录或失败 → 未核实 |
+| sm1-08 三源口径不定 | 阻断 | 阻断 | 用主批 side/inspection_state.json 且 last_inspected_at 晚于快照；探针另列 |
+| sm1-09 四关累计缺证据 | 阻断 | 阻断 → **砍范围** | 不自动判四关；每晚记录只存事实，四关由人判 |
+| sm1-10 cron 名被审计报 STALE | 非阻断 | 采纳（一行） | wrapper 名 `mini-shadow-report` |
