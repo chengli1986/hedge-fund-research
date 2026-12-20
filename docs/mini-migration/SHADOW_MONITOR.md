@@ -6,10 +6,10 @@
 
 ## v1.0 办法 2：liveness audit 在影子期也看 Mini 回执
 
-**目标**：影子期 Mini 停了、Air 停了、任务没跑或出错，用户在第二天早上前收到邮件（复用现有通道：`gmia-liveness-audit` 北京 05:02，有问题才发，同一问题 REMIND_DAYS 内不重发）。
+**目标**：影子期 Mini 停了、任务没跑或出错、回执没交到 EC2，用户在 05:02 的巡检后收到邮件（Air 停了看不出：回执不经过 Air，sm4-05）（复用现有通道：`gmia-liveness-audit` 北京 05:02，有问题才发，同一问题 REMIND_DAYS 内不重发）。
 
 **改动（只改 `scripts/gmia_liveness_audit.py`，约十几行，加测试）**：
-1. `check_handoff`：模式为 `shadow` 时不再直接返回空，改为：读 `purpose=shadow` 且 `epoch`=当前的回执，用现有 `receipt_problems(receipts, now, since=enable.changed_at)` 判（规则与 live 完全一样：日任务 1.5 天内无回执 → STALE；最新回执 exit≠0 或超时 → BAIL；首次到期加 3 小时宽限）。告警名前缀用 `mini(shadow):<task>`，与 live 的 `mini:<task>` 分开计提醒。
+1. `check_handoff`：模式为 `shadow` 时不再直接返回空，改为：读 `purpose=shadow` 且 `epoch`=当前的回执，用现有 `receipt_problems(receipts, now, since=enable.changed_at)` 判（规则与 live 完全一样：日任务 1.5 天内无回执 → STALE；最新回执 exit≠0 或超时 → BAIL；首次到期加 3 小时宽限）。告警名前缀用 `mini(shadow e<期号>):<task>`，与 live 的 `mini:<task>` 分开计提醒，新一期影子的问题不会被上一期已发的提醒压住（sm4-02）；回执的 `finished_at` 先统一成 UTC 再排序（sm4-04）。
 2. 不查缺批次（`nights.json` 只在 live 记）；不改 live 分支；不改 `receipt_is_current`（导入与周报仍只认 live）。
 3. 模式 `off`：照旧返回空。
 
@@ -22,6 +22,11 @@
 - 任务完全没交回执，要到超过 1.5 天才报（第二天早上），与 live 同规则；回执交回但出错/超时当天 05:02 就报。
 - Stage 0（入口检查）、1b（补日期）失败不改变 fetch 的退出码，回执上看不出。
 - 批次被 EC2 拒收：由 `gmia-handoff-import` 退出 4 → EC2 cron-wrapper 即时告警覆盖，不在本改动内。
+- 只看 05:02 时最新且在有效期内的回执：回执 05:02 之后才到、下次巡检前又被一次成功覆盖，这次失败不会发信（sm4-03）。健康探针最晚约 04:48 结束，正常不会碰到。
+- 影子期若在北京 03:20–07:20 之间开启，当晚的周任务可能没有本期快照可用，首个周任务会误报 STALE 一次（sm4-01）。本期 12-20 15:00 开启，不受影响；以后重开影子期照交接契约避开这个时段。
+
+**审核（用户同意加的 1 轮，sol high，508,520 tok）**：需修改，阻断 4 条。重判：sm4-02、sm4-04 是一两行的事，已在代码里修；sm4-01、sm4-03 按现在的情况碰不到，记为已知限制（上文）；sm4-05 是措辞问题，已改。审核到此为止，不再送审。
+**测试**：`tests/test_liveness_shadow.py` 6 个用例；在旧代码上跑，5 个失败（另 1 个是 off/live 不变，本来就通过）；连同 test_handoff、test_liveness_audit 共 134 个全过（本机要临时套上 PR #9 里 live_guard 的 macOS 补丁才能跑，CI 在 Linux 上不受影响）。
 
 ---
 ## 以下为 v0.1–v0.3（已停做，仅记录）
