@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>GMIA_CODE_REF</key>
+		<string>origin/main</string>
+		<key>GMIA_COMPLIANT</key>
+		<string>1</string>
+		<key>GMIA_EC2</key>
+		<string>__EC2_USER_AT_HOST__</string>
+		<key>GMIA_HEADFUL</key>
+		<string>1</string>
+		<key>GMIA_MSCI_DIR</key>
+		<string>__HOME__/gmia-env/msci</string>
+		<key>GMIA_RUN_ENV</key>
+		<string>mini</string>
+		<key>GMIA_SSH_KEY</key>
+		<string>__HOME__/gmia-env/keys/gmia-mini</string>
+		<key>PATH</key>
+		<string>/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+		<key>PLAYWRIGHT_BROWSERS_PATH</key>
+		<string>__HOME__/gmia-env/browsers</string>
+	</dict>
+	<key>Label</key>
+	<string>com.gmia.ab-gate</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/bin/caffeinate</string>
+		<string>-i</string>
+		<string>__HOME__/gmia-env/.venv/bin/python</string>
+		<string>__HOME__/gmia-mini/repo/mini_handoff.py</string>
+		<string>ab-gate</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/gmia-mini/logs/launchd-ab-gate.log</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/gmia-mini/logs/launchd-ab-gate.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>16</integer>
+		<key>Minute</key>
+		<integer>20</integer>
+		<key>Weekday</key>
+		<integer>0</integer>
+	</dict>
+	<key>WorkingDirectory</key>
+	<string>__HOME__/gmia-mini/repo</string>
+</dict>
+</plist>

@@ -1,0 +1,402 @@
+"""T7-T9: the Mac Mini end of the handoff (mini_handoff.py), run offline.
+
+EC2 is played by the real code: handoff_export for snapshots, the receiver's
+dispatch() as the SSH forced command (called in-process), handoff_import for
+the batches. The Mini's stages are stand-ins in a throw-away git repository,
+so what is tested is the plumbing around them: snapshot and mirror checks,
+the working copy, deadlines, batch contents, recovery, receipts, acks.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+import handoff_common as hc  # noqa: E402
+import handoff_import as hi  # noqa: E402
+import mini_handoff as mh  # noqa: E402
+from test_handoff import _receiver, go_live, issue, read_store, row, write_store  # noqa: E402,F401
+from test_handoff import env  # noqa: E402,F401  (fixture)
+
+recv = _receiver()
+
+import fetch_articles as fa  # noqa: E402
+
+A, B = "a" * 16, "b" * 16
+NEW_URL = "https://a.example.com/new"
+N = fa.article_id("src-a", NEW_URL)      # the id stage 1 (and EC2's re-check) gives it
+
+
+class PowerCut(BaseException):
+    """The Mini losing power: nothing after it runs."""
+
+
+class LocalChannel:
+    """The forced command, without SSH: same verbs, same answers."""
+
+    def __init__(self, ec2_root: Path, ec2_base: Path):
+        self.root, self.base = ec2_root, ec2_base
+        self.calls: list[str] = []
+
+    def call(self, command, data=b"", timeout=0):
+        self.calls.append(command)
+        out = io.BytesIO()
+        rc = recv.dispatch(command, io.BytesIO(data), out, root=self.root,
+                           content_dir=self.base / "content")
+        return rc, out.getvalue()
+
+
+STUBS = {
+    "validate_entrypoints.py": """
+        import json
+        print(json.dumps({"src-a": [{"status": "ok"}]}))
+    """,
+    "fetch_articles.py": """
+        import json, os, sys
+        plan = json.load(open(os.environ["STUB_PLAN"]))
+        json.dump({k: os.environ.get(k) for k in ("GMIA_COMPLIANT", "GMIA_HEADFUL", "GMIA_RUN_ENV")},
+                  open(os.environ["STUB_PLAN"] + ".env", "w"))
+        p = "data/articles.jsonl"
+        rows = [json.loads(l) for l in open(p) if l.strip()] + plan.get("new", [])
+        open(p, "w").write("".join(json.dumps(r) + "\\n" for r in rows))
+        sys.exit(plan.get("stage1_rc", 0))
+    """,
+    "scripts/refine_dates.py": """
+        import os
+        open("logs/refine-dates.jsonl", "a").write('{"id": "x", "refined": true}\\n')
+    """,
+    "fetch_content.py": """
+        import json, os, subprocess, sys, time
+        plan = json.load(open(os.environ["STUB_PLAN"]))
+        p = "data/articles.jsonl"
+        rows = [json.loads(l) for l in open(p) if l.strip()]
+        for r in rows:
+            if r["id"] in plan.get("ok", []):
+                r.update(content_status="ok", content_path=f"content/{r['id']}.txt")
+                r.pop("content_attempts", None)
+                if r["id"] not in plan.get("no_file", []):
+                    open(f"content/{r['id']}.txt", "w").write(f"body of {r['id']}")
+            if r["id"] in plan.get("fail", []):
+                r.update(content_status="failed", content_attempts=r.get("content_attempts", 0) + 1)
+                open("logs/content-failures.jsonl", "a").write(json.dumps({"id": r["id"]}) + "\\n")
+        open(p, "w").write("".join(json.dumps(r) + "\\n" for r in rows))
+        if plan.get("hang"):
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            open(os.environ["STUB_PLAN"] + ".child", "w").write(str(child.pid))
+            time.sleep(120)
+        sys.exit(plan.get("stage2_rc", 0))
+    """,
+    "scripts/gmia-fetcher-health.py": """
+        import json, sys
+        out = sys.argv[sys.argv.index("--site-only") + 1]
+        assert "--include-validated" in sys.argv
+        json.dump({"at": "x", "runtime_s": 1.5, "per_source": {"src-a": {"ok": True}},
+                   "per_candidate": {}}, open(out + "/site-probe.json", "w"))
+    """,
+    "scripts/compare_fetchers.py": """
+        import json
+        open("data/ab-gate.jsonl", "a").write(json.dumps({"agree": True}) + "\\n")
+    """,
+    "scripts/content_audit.py": """
+        import json, os, sys
+        out = sys.argv[sys.argv.index("--report-dir") + 1]
+        if "--accept" in sys.argv:
+            b = "logs/content-audit/baseline"
+            os.makedirs(b, exist_ok=True)
+            for aid in sys.argv[sys.argv.index("--accept") + 1:]:
+                open(f"{b}/{aid}.txt", "w").write("accepted")
+        else:
+            json.dump({"findings": []}, open(out + "/content-audit-20261221.json", "w"))
+    """,
+    "tests/test_nightly_stub.py": """
+        def test_ok():
+            assert True
+    """,
+}
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                   env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"})
+
+
+@pytest.fixture
+def mini(env, tmp_path, monkeypatch):
+    """(ec2 base, ec2 root, mini root, channel, plan path) with EC2 live and one snapshot."""
+    base, root = env
+    write_store(base, [row(A, content_status="failed", content_attempts=1, summary="keep"),
+                       row(B, content_status="ok", content_path=f"content/{B}.txt")])
+    (base / "content" / f"{B}.txt").write_text("old body of b")
+    go_live(root)
+    mroot = tmp_path / "mini"
+    repo = mroot / "repo"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    for rel, body in STUBS.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(textwrap.dedent(body))
+    (repo / "config").mkdir()
+    (repo / "config" / "sources.json").write_text('{"sources": "the repository copy"}')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "stubs")
+    plan = tmp_path / "plan.json"
+    plan.write_text("{}")
+    monkeypatch.setenv("STUB_PLAN", str(plan))
+    monkeypatch.setenv("GMIA_CODE_REF", "HEAD")
+    monkeypatch.setenv("GMIA_COMPLIANT", "1")
+    monkeypatch.delenv("GMIA_HEADFUL", raising=False)
+    monkeypatch.setenv("GMIA_MSCI_DIR", str(tmp_path / "msci"))
+    return base, root, mroot, LocalChannel(root, base), plan
+
+
+def _plan(plan: Path, **kw):
+    plan.write_text(json.dumps(kw))
+
+
+def _new_row():
+    return row(N, url=NEW_URL, title="A new piece", date="2026-12-20",
+               date_raw="Dec 20, 2026", fetched_at="2026-12-21T03:50:00+08:00")
+
+
+def _receipt(root, task):
+    d = root / "inbox" / "reports" / task
+    runs = sorted(d.iterdir())
+    assert runs, f"no {task} report on EC2"
+    return json.loads((runs[-1] / "receipt.json").read_text()), runs[-1]
+
+
+# ------------------------------------------------------------------ fetch: the whole night
+
+def test_a_night_end_to_end(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    _plan(plan, new=[_new_row()], ok=[A, N], fail=[])
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_OK
+
+    # the stages ran in compliance mode, on EC2's sources.json, from the snapshot
+    seen = json.loads(Path(str(plan) + ".env").read_text())
+    assert seen == {"GMIA_COMPLIANT": "1", "GMIA_HEADFUL": "1", "GMIA_RUN_ENV": "mini"}
+    run = mroot / "runs" / sid
+    assert json.loads((run / "code" / "config" / "sources.json").read_text())["sources"][0]["id"] == "src-a"
+    assert json.loads((run / "run.json").read_text())["status"] == "built"
+
+    # the batch reached EC2 and imports cleanly
+    bid = f"B-{sid}-main-01"
+    batch = hi.load_batch(root / "inbox" / "incoming" / bid)
+    by_id = {r["id"]: r for r in batch.results}
+    assert set(by_id) == {A, N}
+    assert by_id[A]["op"] == "update" and by_id[A]["content"]["file"] == f"content/{A}.txt"
+    assert by_id[N]["op"] == "new" and by_id[N]["listing"]["url"] == "https://a.example.com/new"
+    rc, rep = hi.run_import(root, base_dir=base, today=sid[1:9])
+    assert rc == 0, rep.__dict__
+    stored = read_store(base)
+    assert stored[A]["content_status"] == "ok" and stored[A]["summary"] == "keep"
+    assert (base / "content" / f"{A}.txt").read_text() == f"body of {A}"
+    assert N in stored and (base / "content" / f"{N}.txt").is_file()
+
+    rec, _ = _receipt(root, "gmia-fetch")
+    assert rec["exit_code"] == 0 and rec["timed_out"] is False
+    assert rec["purpose"] == "live" and isinstance(rec["epoch"], int) and rec["mini_code_sha"]
+
+    # the ack lets the Mini drop its copy
+    assert (mroot / "outbox" / bid).is_dir()
+    assert mh.push_all(ch, mroot)
+    assert not (mroot / "outbox" / bid).exists()
+
+
+def test_a_success_without_its_file_keeps_ec2s_content(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    _plan(plan, ok=[A], no_file=[A], fail=[B])
+    mh.cmd_fetch(mroot, ch)
+    batch = hi.load_batch(root / "inbox" / "incoming" / f"B-{sid}-main-01")
+    by_id = {r["id"]: r for r in batch.results}
+    assert A not in by_id                         # nothing left to send for A
+    # a failure carries no file and keeps the old content_path (§4 r2-03)
+    assert "content" not in by_id[B] and by_id[B]["after"]["content_path"] == f"content/{B}.txt"
+    assert (root / "inbox" / "incoming" / f"B-{sid}-main-01" / "side" / "content-failures.jsonl").is_file()
+
+
+def test_a_failed_stage1_skips_the_rest_and_ec2_disables_the_batch(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    _plan(plan, stage1_rc=1, ok=[A])
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_STAGE
+    batch = hi.load_batch(root / "inbox" / "incoming" / f"B-{sid}-main-01")
+    assert batch.manifest["stage_status"]["stage1"] == 1
+    assert batch.manifest["stage_status"]["stage2"] == mh.SKIPPED
+    hi.run_import(root, base_dir=base, today=sid[1:9])
+    ack = json.loads((root / "outbox" / "acks" / f"B-{sid}-main-01.json").read_text())
+    assert ack["status"] == "disabled"
+    assert _receipt(root, "gmia-fetch")[0]["exit_code"] == mh.RC_STAGE
+
+
+def test_the_deadline_kills_the_stage_and_its_browser(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    _plan(plan, ok=[A], hang=True)
+    t0 = time.time()
+    assert mh.cmd_fetch(mroot, ch, budget_min=0.1) == mh.RC_STAGE
+    assert time.time() - t0 < 60
+    child = int(Path(str(plan) + ".child").read_text())
+    time.sleep(0.5)
+    with pytest.raises(ProcessLookupError):
+        os.kill(child, 0)                         # the grandchild went with the group
+    rec, _ = _receipt(root, "gmia-fetch")
+    assert rec["timed_out"] is True and rec["exit_code"] != 0
+
+
+def test_an_interrupted_run_is_sealed_as_recovery_next_night(mini, monkeypatch):
+    base, root, mroot, ch, plan = mini
+    sid1 = issue(root, base, day="20261221")
+    _plan(plan, ok=[A])
+    real = mh.seal_run
+
+    def power_cut(r, run, kind):
+        if kind == "main":
+            raise PowerCut                         # the run dies after stage 2 saved
+        return real(r, run, kind)
+    monkeypatch.setattr(mh, "seal_run", power_cut)
+    with pytest.raises(PowerCut):
+        mh.cmd_fetch(mroot, ch)
+    assert json.loads((mroot / "runs" / sid1 / "run.json").read_text())["status"] == "running"
+
+    monkeypatch.setattr(mh, "seal_run", real)       # power is back
+    sid2 = issue(root, base, day="20261222")
+    _plan(plan)
+    mh.cmd_fetch(mroot, ch)
+    rec = hi.load_batch(root / "inbox" / "incoming" / f"B-{sid1}-recovery-01")
+    assert [r["id"] for r in rec.results] == [A]
+    assert rec.manifest["kind"] == "recovery" and rec.manifest["stage_status"]["stage2"] == 0
+    assert json.loads((mroot / "runs" / sid1 / "run.json").read_text())["status"] == "sealed"
+    assert (root / "inbox" / "incoming" / f"B-{sid2}-main-01").is_dir()
+
+
+def test_one_snapshot_is_fetched_once(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_OK
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_NO_SNAPSHOT
+
+
+def test_no_fetch_without_the_compliance_switch(mini, monkeypatch):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    monkeypatch.delenv("GMIA_COMPLIANT")
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_CONFIG
+    assert not (mroot / "runs").exists() or not any((mroot / "runs").iterdir())
+    assert not Path(str(plan) + ".env").exists()
+    assert _receipt(root, "gmia-fetch")[0]["exit_code"] == mh.RC_CONFIG
+
+
+def test_a_damaged_snapshot_is_never_used(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    p = root / "outbox" / "snapshots" / sid / "sources.json"
+    p.chmod(0o644)
+    p.write_text('{"sources": []}')
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_NO_SNAPSHOT
+    assert not (mroot / "snapshots" / sid).exists()
+    assert not (mroot / "runs").exists() or not any((mroot / "runs").iterdir())
+
+
+def test_the_mirror_follows_ec2s_content_manifest(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    mirror = mroot / "content-mirror"
+    mirror.mkdir(parents=True)
+    (mirror / f"{B}.txt").write_text("stale")            # wrong sha: fetched again
+    (mirror / ("d" * 16 + ".txt")).write_text("gone on EC2")   # not listed: removed
+    _, snap, _ = mh.fetch_snapshot(ch, mroot)
+    assert mh.sync_mirror(ch, mroot, snap) == 0
+    assert sorted(p.name for p in mirror.iterdir()) == [f"{B}.txt"]
+    assert (mirror / f"{B}.txt").read_text() == "old body of b"
+
+
+# ------------------------------------------------------------------ T9 tasks
+
+def test_health_sends_the_site_probe(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    assert mh.cmd_health(mroot, ch) == mh.RC_OK
+    rec, d = _receipt(root, "gmia-fetcher-health")
+    assert rec["exit_code"] == 0
+    assert json.loads((d / "site-probe.json").read_text())["per_source"]["src-a"]["ok"] is True
+    assert not any((mroot / "tasks" / "gmia-fetcher-health").iterdir())   # scratch removed
+
+
+def test_ab_gate_sends_only_tonights_lines_and_keeps_history(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_OK
+    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_OK
+    runs = sorted((root / "inbox" / "reports" / "gmia-ab-gate").iterdir())
+    assert [len((r / "ab-gate.jsonl").read_text().splitlines()) for r in runs] == [1, 1]
+    assert len((mroot / "state" / "ab-gate.jsonl").read_text().splitlines()) == 2
+
+
+def test_content_audit_report_and_accept(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    assert mh.cmd_content_audit(mroot, ch) == mh.RC_OK
+    assert mh.cmd_content_audit(mroot, ch, accept=[A]) == mh.RC_OK
+    runs = sorted((root / "inbox" / "reports" / "gmia-content-audit").iterdir())
+    assert (runs[0] / "content-audit-20261221.json").is_file()
+    assert (runs[1] / "baseline" / f"{A}.txt").read_text() == "accepted"
+
+
+def test_nightly_test_runs_pytest_in_a_scratch_copy(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    rc = mh.cmd_nightly_test(mroot, ch)
+    rec, _ = _receipt(root, "gmia-nightly-test")
+    assert rec["exit_code"] == rc
+    assert rc in (mh.RC_OK, 5)     # pytest exits 5 when the stub repo has no nightly test
+
+
+def test_a_task_that_succeeds_without_its_output_reports_failure(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    rc = mh.run_task(mroot, ch, "gmia-fetcher-health", lambda code, out: ["-c", "pass"],
+                     lambda code, out: None)
+    assert rc == mh.RC_NO_OUTPUT
+    assert _receipt(root, "gmia-fetcher-health")[0]["exit_code"] == mh.RC_NO_OUTPUT
+
+
+# ------------------------------------------------------------------ launchd templates (T8)
+
+# TASKBOOK §4.3, in BJT: (weekday Mon=0 or None for daily, hour, minute)
+BJT_SLOTS = {"com.gmia.nightly-test": (None, 3, 30), "com.gmia.fetch": (None, 3, 45),
+             "com.gmia.fetcher-health": (None, 4, 30), "com.gmia.content-audit": (6, 6, 5),
+             "com.gmia.ab-gate": (0, 7, 20)}
+
+
+@pytest.mark.parametrize("label", sorted(BJT_SLOTS))
+def test_launchd_times_are_the_taskbooks_in_vancouver_time(label):
+    import plistlib
+    from datetime import datetime as dt
+    from zoneinfo import ZoneInfo
+    pl = plistlib.loads((REPO / "mini" / "launchd" / f"{label}.plist.in").read_bytes())
+    when = pl["StartCalendarInterval"]
+    # a Vancouver week after the 2026-11-01 switch to UTC-7 all year: 2026-12-20 is a Sunday
+    day = 20 + (when["Weekday"] if "Weekday" in when else 1)
+    local = dt(2026, 12, day, when["Hour"], when["Minute"], tzinfo=ZoneInfo("America/Vancouver"))
+    bjt = local.astimezone(ZoneInfo("Asia/Shanghai"))
+    wd, h, m = BJT_SLOTS[label]
+    assert (bjt.hour, bjt.minute) == (h, m)
+    if wd is not None:
+        assert bjt.weekday() == wd
+    env = pl["EnvironmentVariables"]
+    assert env["GMIA_COMPLIANT"] == "1" and env["GMIA_HEADFUL"] == "1" and env["GMIA_RUN_ENV"] == "mini"
+    assert pl["LimitLoadToSessionType"] == "Aqua"
