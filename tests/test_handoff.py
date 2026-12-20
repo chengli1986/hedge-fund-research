@@ -73,8 +73,17 @@ def read_store(base):
     return {r["id"]: r for r in rows}
 
 
+# A fixed switch time, so the nights the tests count never depend on the day
+# the suite runs (T11 r3-4): live from the 12-21 import night on.
+LIVE_SINCE = "2026-12-20T12:00:00+08:00"
+
+
 def go_live(root):
     hc.set_mode(root, "live")
+    path = root / "state" / "enable.json"
+    enable = json.loads(path.read_text())
+    enable["changed_at"] = LIVE_SINCE
+    path.write_text(json.dumps(enable))
 
 
 def issue(root, base, day="20261221"):
