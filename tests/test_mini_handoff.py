@@ -184,9 +184,15 @@ def add_to_snapshot(root, sid, name, data: bytes):
     """A file EC2's export will carry (ec2-health 12-20: fund_candidates.json, ab-gate.jsonl)."""
     d = root / "outbox" / "snapshots" / sid
     d.chmod(0o755)
-    (d / name).write_bytes(data)
     m = json.loads((d / "manifest.json").read_text())
-    m["files"][name] = {"sha256": hc.sha256_bytes(data), "bytes": len(data)}
+    if (d / name).exists():
+        (d / name).chmod(0o644)
+        (d / name).unlink()
+    if data is None:                       # an older export without this file
+        m["files"].pop(name, None)
+    else:
+        (d / name).write_bytes(data)
+        m["files"][name] = {"sha256": hc.sha256_bytes(data), "bytes": len(data)}
     for f in ("manifest.json", "READY"):
         (d / f).chmod(0o644)
     mbytes = (json.dumps(m, sort_keys=True, indent=1) + "\n").encode()
@@ -401,9 +407,17 @@ def test_ab_gate_reads_ec2s_history_and_sends_only_its_own_lines(mini):
     assert not (mroot / "state" / "ab-gate.jsonl").exists()      # no history of its own
 
 
-def test_ab_gate_without_ec2s_history_stops(mini):
+def test_ab_gate_with_an_empty_history_runs(mini):
+    """EC2 exports an empty ab-gate.jsonl when it has none yet (PR #8)."""
     base, root, mroot, ch, plan = mini
     issue(root, base)
+    assert mh.cmd_ab_gate(mroot, ch) == mh.RC_OK
+
+
+def test_ab_gate_from_an_export_without_the_file_stops(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    add_to_snapshot(root, sid, "ab-gate.jsonl", None)
     assert mh.cmd_ab_gate(mroot, ch) == mh.RC_CONFIG
 
 
