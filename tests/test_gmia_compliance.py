@@ -120,8 +120,12 @@ def test_on_headers_keep_only_functional_ones(on):
     h = {"User-Agent": "Mozilla", "Accept": "text/html,application/xhtml+xml",
          "Accept-Language": "en-US", "Referer": "https://www.gmo.com/x/",
          "Sec-Fetch-Mode": "navigate", "Upgrade-Insecure-Requests": "1"}
-    assert gc.headers(h) == {"Referer": "https://www.gmo.com/x/"}
+    assert gc.headers(h, "https://www.gmo.com/api/x") == {"Referer": "https://www.gmo.com/x/"}
     assert gc.headers({"Accept": "application/json"}) == {"Accept": "application/json"}
+    # only GMO's Referer was approved (§8-1); AQR, GSAM, Morgan Stanley IM wait for the user
+    for url in ("https://www.aqr.com/Insights", "https://am.gs.com/services/x",
+                "https://www.morganstanley.com/im/x", None):
+        assert gc.headers({"Referer": "https://x/"}, url) == {}
 
 
 def test_on_only_approved_cookies(on):
@@ -265,7 +269,7 @@ def test_msci_compliance_neither_loads_nor_saves_a_session(tmp_path, monkeypatch
     assert not (d / msci_gate.FORM_PAUSE_NAME).exists()     # success clears the claim
 
 
-def test_msci_claims_the_pause_before_submitting(tmp_path, monkeypatch, off):
+def test_msci_claims_the_pause_before_submitting(tmp_path, monkeypatch, on):
     d = _msci_dir(tmp_path, monkeypatch)
     calls = []
     _fake_playwright(monkeypatch, Resp(status=403), PDF, Resp(), calls)
@@ -281,7 +285,7 @@ def test_msci_claims_the_pause_before_submitting(tmp_path, monkeypatch, off):
     assert after["reason"] != "form submission in progress"  # replaced by the real reason
 
 
-def test_msci_unreadable_pause_means_no_form(tmp_path, monkeypatch, off):
+def test_msci_unreadable_pause_means_no_form(tmp_path, monkeypatch, on):
     d = _msci_dir(tmp_path, monkeypatch)
     (d / msci_gate.FORM_PAUSE_NAME).write_text("{not json")
     calls = []
@@ -290,7 +294,7 @@ def test_msci_unreadable_pause_means_no_form(tmp_path, monkeypatch, off):
     assert ("form",) not in calls
 
 
-def test_msci_unwritable_claim_means_no_form(tmp_path, monkeypatch, off):
+def test_msci_unwritable_claim_means_no_form(tmp_path, monkeypatch, on):
     _msci_dir(tmp_path, monkeypatch)
     calls = []
     _fake_playwright(monkeypatch, Resp(status=403), PDF, Resp(), calls)
@@ -299,7 +303,7 @@ def test_msci_unwritable_claim_means_no_form(tmp_path, monkeypatch, off):
     assert ("form",) not in calls
 
 
-def test_msci_form_lock_held_elsewhere_means_no_form(tmp_path, monkeypatch, off):
+def test_msci_form_lock_held_elsewhere_means_no_form(tmp_path, monkeypatch, on):
     d = _msci_dir(tmp_path, monkeypatch)
     monkeypatch.setattr(msci_gate, "FORM_LOCK_WAIT_S", 0.2)
     calls = []
@@ -308,3 +312,24 @@ def test_msci_form_lock_held_elsewhere_means_no_form(tmp_path, monkeypatch, off)
         assert msci_gate.fetch_gated_pdf(PAGE, PDF) is None
     assert ("form",) not in calls
     assert not (d / msci_gate.FORM_PAUSE_NAME).exists()     # waiting is not a failure
+
+
+def test_msci_switch_off_keeps_ec2s_old_reading(tmp_path, monkeypatch, off):
+    """No lock, no claim; an unreadable marker is ignored, as before (review r1-04)."""
+    d = _msci_dir(tmp_path, monkeypatch)
+    (d / msci_gate.FORM_PAUSE_NAME).write_text("{not json")
+    calls = []
+    _fake_playwright(monkeypatch, Resp(status=403), PDF, Resp(), calls)
+    assert msci_gate.fetch_gated_pdf(PAGE, PDF) is not None
+    assert ("form",) in calls
+    assert not (d / msci_gate.FORM_LOCK_NAME).exists()
+
+
+def test_msci_shadow_trial_never_submits_on_the_mini(tmp_path, monkeypatch, on):
+    """Only one machine submits (§4.8a): EC2, until the handoff is live."""
+    _msci_dir(tmp_path, monkeypatch)
+    monkeypatch.setenv("GMIA_MSCI_FORM", "0")
+    calls = []
+    _fake_playwright(monkeypatch, Resp(status=403), PDF, Resp(), calls)
+    assert msci_gate.fetch_gated_pdf(PAGE, PDF) is None
+    assert ("form",) not in calls

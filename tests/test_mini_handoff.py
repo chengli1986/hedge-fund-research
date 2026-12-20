@@ -90,7 +90,9 @@ STUBS = {
                 r.update(content_status="failed", content_attempts=r.get("content_attempts", 0) + 1)
                 open("logs/content-failures.jsonl", "a").write(json.dumps({"id": r["id"]}) + "\\n")
         if plan.get("hang"):      # killed before the one rewrite at the end, as fetch_content would be
-            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            # its own process group, as the Chromium Playwright starts is (review r1-06)
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                     start_new_session=True)
             open(os.environ["STUB_PLAN"] + ".child", "w").write(str(child.pid))
             time.sleep(120)
         open(p, "w").write("".join(json.dumps(r) + "\\n" for r in rows))
@@ -462,25 +464,48 @@ class DownChannel(LocalChannel):
         return 255, b""
 
 
-def test_nights_ec2_cannot_be_reached_never_park_a_batch(mini):
+def test_a_batch_is_re_sent_until_ec2_decides_it(mini, monkeypatch):
+    """No give-up: unreachable nights and 'waiting' answers alike (contract §4, r1-09)."""
     base, root, mroot, ch, plan = mini
     sid = issue(root, base)
     mh.cmd_fetch(mroot, ch)
     bid = f"B-{sid}-main-01"
     down = DownChannel(root, base)
-    for _ in range(3 * mh.MAX_PUSH_NIGHTS):
+    for _ in range(10):
         assert mh.push_all(down, mroot) is False
-    assert (mroot / "outbox" / bid).is_dir()
-
-
-def test_a_batch_ec2_keeps_not_acknowledging_is_parked_after_seven_nights(mini, monkeypatch):
-    base, root, mroot, ch, plan = mini
-    sid = issue(root, base)
-    mh.cmd_fetch(mroot, ch)
-    bid = f"B-{sid}-main-01"
     days = iter(f"202612{d:02d}" for d in range(21, 40))
     monkeypatch.setattr(hc, "business_date", lambda now=None: next(days))
-    for _ in range(mh.MAX_PUSH_NIGHTS):          # answered "OK, waiting" each night, never acked
+    for _ in range(10):                          # EC2 answers "OK, waiting" and never imports
         mh.push_all(ch, mroot)
-    assert (mroot / "outbox" / bid).is_dir() is False
-    assert (mroot / "outbox-parked" / bid).is_dir()
+    assert (mroot / "outbox" / bid).is_dir()
+    hi.run_import(root, base_dir=base, today=sid[1:9])
+    mh.push_all(ch, mroot)
+    assert not (mroot / "outbox" / bid).exists()
+
+
+def test_tonights_batch_goes_before_the_backlog(mini):
+    base, root, mroot, ch, plan = mini
+    sid1 = issue(root, base, day="20261221")
+    mh.cmd_fetch(mroot, ch)
+    sid2 = issue(root, base, day="20261222")
+    mh.cmd_fetch(mroot, ch)
+    puts = [c for c in ch.calls if c.startswith("batch-put")]
+    assert puts[-2:] == [f"batch-put B-{sid2}-main-01", f"batch-put B-{sid1}-main-01"]
+
+
+def test_a_torn_ledger_line_does_not_sink_the_batch(mini):
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    _plan(plan, fail=[A])
+    real = mh.side_files
+
+    def torn(code, validated):
+        with open(code / "logs" / "content-failures.jsonl", "a") as f:
+            f.write('{"id": "half')                 # the power went mid-append
+        return real(code, validated)
+    import unittest.mock
+    with unittest.mock.patch.object(mh, "side_files", torn):
+        mh.cmd_fetch(mroot, ch)
+    batch = hi.load_batch(root / "inbox" / "incoming" / f"B-{sid}-main-01")
+    lines = (batch.path / "side" / "content-failures.jsonl").read_text().splitlines()
+    assert lines == [json.dumps({"id": A})]

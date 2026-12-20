@@ -30,7 +30,8 @@ Aqua`; the Mini logs in automatically).
    public half on EC2 with the forced command (HANDOFF_CONTRACT §1).
 4. MSCI reader details: `~/gmia-env/msci/msci_form.local.json`, mode 600, put
    there by the user (§8-3). The pause marker and form lock live next to it.
-5. Install the plists: replace `__HOME__` and `__EC2_USER_AT_HOST__` in
+5. `mkdir -p ~/gmia-mini/logs` (launchd opens the log files before the job starts), then
+   install the plists: replace `__HOME__` and `__EC2_USER_AT_HOST__` in
    `mini/launchd/*.plist.in`, copy to `~/Library/LaunchAgents/`, `launchctl
    bootstrap gui/$(id -u) <plist>`.
 

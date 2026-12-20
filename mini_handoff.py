@@ -57,7 +57,9 @@ DEFAULT_CODE_REF = "origin/main"
 
 SNAPSHOT_KEEP = 7
 RUN_KEEP_DAYS = 3
-MAX_PUSH_NIGHTS = 7              # nights EC2 answered without acknowledging, then parked
+WARN_PUSH_NIGHTS = 3             # nights EC2 answered without acknowledging: logged loudly
+BATCH_PUT_TIMEOUT_S = 300
+BACKLOG_BUDGET_S = 300           # older batches get what is left of this after tonight's
 CONTENT_CHUNK = 5000             # receiver limit for content-get
 FETCH_BUDGET_MIN = 32            # 03:45 + 32 min leaves 8 min before the 04:25 cut-off
 SKIPPED = 255                    # a stage that did not run (its predecessor failed)
@@ -214,7 +216,16 @@ def verify_snapshot(d: Path, sid: str) -> dict:
 
 
 def fetch_snapshot(ch, root: Path) -> tuple[str, Path, dict]:
-    """The newest READY snapshot, downloaded to a temp dir, verified, renamed in."""
+    """The newest READY snapshot, downloaded to a temp dir, verified, renamed in.
+    One process at a time: tasks woken together share the temp dir (r1-11)."""
+    try:
+        with hc.exclusive_lock(root / "state" / "snapshot.lock", timeout=900):
+            return _fetch_snapshot(ch, root)
+    except TimeoutError:
+        raise HandoffError("another process has been fetching a snapshot for 15 minutes") from None
+
+
+def _fetch_snapshot(ch, root: Path) -> tuple[str, Path, dict]:
     rc, out = ch.call("snapshot-latest", timeout=120)
     sid = _last_line(out)
     if rc != 0 or not hc.SNAPSHOT_ID_RE.match(sid):
@@ -265,6 +276,14 @@ def latest_local_snapshot(root: Path) -> tuple[str, Path, dict] | None:
 def sync_mirror(ch, root: Path, snap: Path) -> int:
     """Make content-mirror/ match the snapshot's content-manifest.json; how many
     files are still missing or wrong (fetched again next night)."""
+    try:
+        with hc.exclusive_lock(root / "state" / "snapshot.lock", timeout=900):
+            return _sync_mirror(ch, root, snap)
+    except TimeoutError:
+        raise HandoffError("the content mirror has been busy for 15 minutes") from None
+
+
+def _sync_mirror(ch, root: Path, snap: Path) -> int:
     want = json.loads((snap / "content-manifest.json").read_text(encoding="utf-8"))
     mirror = root / "content-mirror"
     mirror.mkdir(parents=True, exist_ok=True)
@@ -355,19 +374,70 @@ def build_workdir(root: Path, snap: Path, sha: str, dest: Path, with_content: bo
     return code
 
 
-def stage_env(root: Path) -> dict:
-    """The environment every Mini stage and task runs in (§4.2, HANDOFF_CONTRACT §6)."""
+def stage_env(root: Path, purpose: str) -> dict:
+    """The environment every Mini stage and task runs in (§4.2, HANDOFF_CONTRACT §6).
+    The MSCI form is submitted here only once the handoff is live: during the
+    shadow trial EC2 still runs production and is the one machine that
+    submits (§4.8a)."""
     env = dict(os.environ)
-    env.update({"GMIA_COMPLIANT": "1", "GMIA_RUN_ENV": "mini", "PYTHONDONTWRITEBYTECODE": "1"})
+    env.update({"GMIA_COMPLIANT": "1", "GMIA_RUN_ENV": "mini", "PYTHONDONTWRITEBYTECODE": "1",
+                "GMIA_MSCI_FORM": "1" if purpose == "live" else "0"})
     env.setdefault("GMIA_HEADFUL", "1")
     env.setdefault("GMIA_MSCI_DIR", str(Path.home() / "gmia-env" / "msci"))
     return env
 
 
+def _descendants(pid: int) -> list[int]:
+    """Every process below `pid`, by parent links (a browser Playwright starts
+    sits in a process group of its own, so killpg alone misses it)."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout
+    children: dict[int, list[int]] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found, todo = [], [pid]
+    while todo:
+        for c in children.get(todo.pop(), []):
+            if c not in found:
+                found.append(c)
+                todo.append(c)
+    return found
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def kill_tree(p: subprocess.Popen) -> None:
+    """SIGTERM the stage's group and every descendant, then SIGKILL whatever is
+    left; returns once none of them is alive (or after 30 s)."""
+    tree = _descendants(p.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, sig)
+        for pid in [p.pid, *tree]:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(pid, sig)
+        end = time.time() + 15
+        while time.time() < end:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=0.2)
+            if not any(_alive(x) for x in tree) and p.poll() is not None:
+                return
+        tree = [x for x in tree if _alive(x)] + _descendants(p.pid)
+
+
 def run_stage(argv: list[str], cwd: Path, env: dict, deadline: float, log_path: Path,
               stdout_path: Path | None = None) -> tuple[int, bool]:
-    """(exit code, timed out). The stage runs in its own process group, which is
-    killed whole at the deadline (a browser is a grandchild)."""
+    """(exit code, timed out). At the deadline the stage, its process group and
+    every descendant are killed before anything is sealed (r1-06)."""
     left = deadline - time.time()
     if left <= 0:
         return TIMED_OUT, True
@@ -381,14 +451,7 @@ def run_stage(argv: list[str], cwd: Path, env: dict, deadline: float, log_path: 
         try:
             return p.wait(timeout=left), False
         except subprocess.TimeoutExpired:
-            for sig, wait in ((signal.SIGTERM, 15), (signal.SIGKILL, 15)):
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(p.pid, sig)
-                try:
-                    p.wait(timeout=wait)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
+            kill_tree(p)
             lf.write(f"=== killed at the deadline ({hc.now_iso()})\n".encode())
             return TIMED_OUT, True
 
@@ -471,13 +534,28 @@ def compute_results(base: dict, stage1: dict, final: dict, content_dir: Path
     return results, files, skipped
 
 
-def side_files(code: Path, validated: bool) -> dict[str, Path]:
+def _whole_lines(src: Path) -> bytes:
+    """The lines of a JSONL ledger that parse: a power cut mid-append leaves a
+    torn last line, which would get the whole batch rejected (r1-07)."""
+    keep = []
+    for line in src.read_bytes().splitlines():
+        try:
+            json.loads(line)
+            keep.append(line)
+        except ValueError:
+            continue
+    return b"".join(line + b"\n" for line in keep)
+
+
+def side_files(code: Path, validated: bool) -> dict[str, Path | bytes]:
     """The batch's optional side/ files (HANDOFF_CONTRACT §3)."""
-    out = {}
+    out: dict[str, Path | bytes] = {}
     for rel, src in (("side/content-failures.jsonl", code / "logs" / "content-failures.jsonl"),
                      ("side/refine-dates.jsonl", code / "logs" / "refine-dates.jsonl")):
-        if src.is_file() and src.stat().st_size:
-            out[rel] = src
+        if src.is_file():
+            data = _whole_lines(src)
+            if data:
+                out[rel] = data
     for rel, src, wanted in (("side/inspection_state.json", code / "config" / "inspection_state.json", True),
                              ("side/entrypoint-validation.json",
                               code / "logs" / "entrypoint-validation.json", validated)):
@@ -491,8 +569,7 @@ def side_files(code: Path, validated: bool) -> dict[str, Path]:
 
 
 def next_batch_id(root: Path, sid: str, kind: str) -> str:
-    taken = {p.name for d in ("outbox", "outbox-parked") if (root / d).is_dir()
-             for p in (root / d).iterdir()}
+    taken = {p.name for p in (root / "outbox").iterdir()} if (root / "outbox").is_dir() else set()
     n = 1
     while f"B-{sid}-{kind}-{n:02d}" in taken:
         n += 1
@@ -509,23 +586,25 @@ def write_batch(root: Path, bid: str, meta: dict, results: list[dict], contents:
     tmp.mkdir()
     try:
         files: dict[str, dict] = {}
+
+        def put(rel: str, data: bytes, **extra) -> None:
+            hc.write_atomic(tmp / rel, data)           # fsynced, directory too (r1-08)
+            files[rel] = {"sha256": hc.sha256_bytes(data), **extra}
+
         body = "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in results)
-        (tmp / "results.jsonl").write_text(body, encoding="utf-8")
-        files["results.jsonl"] = {"sha256": hc.sha256_file(tmp / "results.jsonl"), "lines": len(results)}
+        put("results.jsonl", body.encode("utf-8"), lines=len(results))
         for aid, src in contents.items():
-            rel = f"content/{aid}.txt"
-            (tmp / "content").mkdir(exist_ok=True)
-            shutil.copyfile(src, tmp / rel)
-            files[rel] = {"sha256": hc.sha256_file(tmp / rel)}
+            put(f"content/{aid}.txt", src.read_bytes())
         for rel, src in sides.items():
-            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, tmp / rel)
-            files[rel] = {"sha256": hc.sha256_file(tmp / rel)}
+            put(rel, src if isinstance(src, bytes) else src.read_bytes())
+        for res in results:     # the sha in results.jsonl is the sha of the copy sent
+            c = res.get("content")
+            if c and files[c["file"]]["sha256"] != c["sha256"]:
+                raise HandoffError(f"{c['file']} changed while the batch was written")
         manifest = {"format": hc.FORMAT, "batch_id": bid, **meta, "files": files}
         mbytes = (json.dumps(manifest, sort_keys=True, indent=1) + "\n").encode("utf-8")
-        (tmp / "manifest.json").write_bytes(mbytes)
-        (tmp / "DONE").write_text(hc.sha256_bytes(mbytes) + "\n", encoding="ascii")
-        hc.fsync_dir(tmp)
+        hc.write_atomic(tmp / "manifest.json", mbytes)
+        hc.write_atomic(tmp / "DONE", (hc.sha256_bytes(mbytes) + "\n").encode("ascii"))
         tmp.rename(outbox / bid)
         hc.fsync_dir(outbox)
     except BaseException:
@@ -646,21 +725,26 @@ def apply_acks(ch, root: Path) -> None:
 
 
 def push_batches(ch, root: Path) -> bool:
-    """Send every unacknowledged batch, oldest snapshot first. True when all went through."""
+    """Send every unacknowledged batch, the newest snapshot first so a backlog
+    never holds back tonight's (r1-10); EC2 imports them in snapshot order
+    whatever order they arrive in. Every batch is re-sent on every run until
+    EC2 says imported or disabled (HANDOFF_CONTRACT §4). True when all went through."""
     outbox = root / "outbox"
     if not outbox.is_dir():
         return True
     ok = True
-    for b in sorted((p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name)),
-                    key=lambda p: (hc.snapshot_key(hc.BATCH_ID_RE.match(p.name).group(1)), p.name)):
-        if _answered_nights(root, b.name, add=False) >= MAX_PUSH_NIGHTS:
-            parked = root / "outbox-parked"
-            parked.mkdir(exist_ok=True)
-            b.rename(parked / b.name)
-            log(f"batch {b.name}: EC2 answered on {MAX_PUSH_NIGHTS} nights without an ack; parked")
+    started = time.monotonic()
+    for i, b in enumerate(sorted((p for p in outbox.iterdir() if hc.BATCH_ID_RE.match(p.name)),
+                                 key=lambda p: (hc.snapshot_key(hc.BATCH_ID_RE.match(p.name).group(1)),
+                                                p.name), reverse=True)):
+        if i and time.monotonic() - started > BACKLOG_BUDGET_S:
+            log(f"batch {b.name}: backlog budget spent; sent on the next run")
             ok = False
             continue
-        rc, out = ch.call(f"batch-put {b.name}", tar_dir(b), timeout=1800)
+        nights = _answered_nights(root, b.name, add=False)
+        if nights >= WARN_PUSH_NIGHTS:
+            log(f"WARN batch {b.name}: EC2 has answered on {nights} nights without importing it")
+        rc, out = ch.call(f"batch-put {b.name}", tar_dir(b), timeout=BATCH_PUT_TIMEOUT_S)
         last = _last_line(out)
         if _reached(rc):
             _answered_nights(root, b.name, add=True)
@@ -703,7 +787,7 @@ def push_reports(ch, root: Path) -> bool:
 
 def push_all(ch, root: Path) -> bool:
     try:
-        with hc.exclusive_lock(root / "state" / "push.lock", timeout=600):
+        with hc.exclusive_lock(root / "state" / "push.lock", timeout=BATCH_PUT_TIMEOUT_S + BACKLOG_BUDGET_S):
             apply_acks(ch, root)
             a = push_batches(ch, root)
             b = push_reports(ch, root)
@@ -787,7 +871,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
         code = build_workdir(root, snap, sha, run, with_content=True)
         shutil.copyfile(snap / "articles.jsonl", run / "base.jsonl")
         info = _set_run(run, status="running")
-        env = stage_env(root)
+        env = stage_env(root, manifest["purpose"])
         logp = root / "logs" / f"gmia-fetch-{run_id}.log"
         stages = {}
 
@@ -872,7 +956,7 @@ def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_conte
         if prepare:
             prepare(code)
         deadline = time.time() + TASK_TIMEOUT_S[task]
-        env = {**stage_env(root), **(extra_env or {})}
+        env = {**stage_env(root, manifest["purpose"]), **(extra_env or {})}
         rc, timed_out = run_stage([py, *argv_for(code, out)], code, env, deadline,
                                   root / "logs" / f"{task}-{run_id}.log")
         attachments = attachments_for(code, out)
@@ -928,7 +1012,7 @@ def cmd_content_audit(root: Path, ch, accept: list[str] | None = None,
         files = {p.name: p for p in sorted(out.glob("content-audit-*.json"))}
         b = code / "logs" / "content-audit" / "baseline"
         for p in sorted(b.glob("*.txt")) if b.is_dir() else []:
-            if before.get(p.name) != hc.sha256_file(p):
+            if before.get(p.name) != hc.sha256_file(p) or p.stem in (accept or []):
                 files[f"baseline/{p.name}"] = p
         return files or None
     return run_task(root, ch, "gmia-content-audit", argv, attach, with_content=True, py=py,

@@ -36,6 +36,10 @@ _IDENTITY_HEADERS = frozenset({"user-agent", "accept-language", "upgrade-insecur
 
 # Cookies the user approved on 12-20 (§8-1: the region cookie GMO's API needs).
 APPROVED_COOKIES = frozenset({"GMO_region"})
+# Hosts a hand-set Referer may still be sent to (§8-1 named GMO's API only).
+# AQR, GSAM and Morgan Stanley IM also set one; they await the user's decision
+# and go without it meanwhile (review r1-02).
+APPROVED_REFERER_HOSTS = ("gmo.com",)
 
 # Investor-type attestations the code can answer on the user's behalf
 # (MetLife's `disclaimer` cookie, Man Group's role form, AQR's language
@@ -58,18 +62,27 @@ def headful() -> bool:
 
 # ------------------------------------------------------------------ requests
 
-def _identity_header(name: str, value) -> bool:
+def _referer_approved(url: str | None) -> bool:
+    from urllib.parse import urlsplit
+    host = (urlsplit(url or "").hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in APPROVED_REFERER_HOSTS)
+
+
+def _identity_header(name: str, value, url: str | None = None) -> bool:
     n = name.lower()
     if n in _IDENTITY_HEADERS or n.startswith("sec-"):
         return True
+    if n == "referer":
+        return not _referer_approved(url)
     return n == "accept" and "json" not in str(value).lower()
 
 
-def headers(h):
-    """`h` without identity headers in compliance mode; `h` itself otherwise."""
+def headers(h, url: str | None = None):
+    """`h` without identity headers in compliance mode; `h` itself otherwise.
+    A Referer stays only on a request to an approved host (`url`)."""
     if not compliant() or not h:
         return h
-    return {k: v for k, v in h.items() if not _identity_header(k, v)}
+    return {k: v for k, v in h.items() if not _identity_header(k, v, url)}
 
 
 def cookies(c):
@@ -77,6 +90,11 @@ def cookies(c):
     if not compliant() or not c or not isinstance(c, dict):
         return c
     return {k: v for k, v in c.items() if k in APPROVED_COOKIES}
+
+
+def attestation_approved(name: str) -> bool:
+    """attestation_allowed() without the log line (the nightly test asks it)."""
+    return not compliant() or name in APPROVED_ATTESTATIONS
 
 
 def attestation_allowed(name: str) -> bool:
@@ -105,13 +123,13 @@ def _install_request_guard() -> None:
 
     def request(self, method, url, *args, **kwargs):
         for k in list(self.headers):
-            if _identity_header(k, self.headers[k]):
+            if _identity_header(k, self.headers[k], url):
                 if k in defaults:
                     self.headers[k] = defaults[k]
                 else:
                     del self.headers[k]
         if kwargs.get("headers"):
-            kwargs["headers"] = headers(kwargs["headers"])
+            kwargs["headers"] = headers(kwargs["headers"], url)
         if kwargs.get("cookies"):
             kwargs["cookies"] = cookies(kwargs["cookies"])
         # Cookies a site set itself on an earlier response stay: a default
