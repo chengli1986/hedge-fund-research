@@ -107,14 +107,7 @@ class Report:
 # ------------------------------------------------------------------ batch checks
 
 def _issued_snapshots(root: Path) -> dict[str, dict]:
-    reg = root / "state" / "snapshots.jsonl"
-    out = {}
-    if reg.exists():
-        for line in reg.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rec = json.loads(line)
-                out[rec["snapshot_id"]] = rec
-    return out
+    return hc.read_issued(root)
 
 
 def _safe_rel(rel: str) -> bool:
@@ -166,8 +159,13 @@ def _load_batch(path: Path) -> Batch:
     files = manifest.get("files")
     if not isinstance(files, dict) or "results.jsonl" not in files:
         raise BatchInvalid("manifest lists no results.jsonl")
-    if not isinstance(manifest.get("stage_status", {}), dict):
-        raise BatchInvalid("stage_status must be an object")
+    st = manifest.get("stage_status")
+    if (not isinstance(st, dict)
+            or not all(isinstance(st.get(k), int) and not isinstance(st.get(k), bool)
+                       for k in ("stage1", "stage2"))):
+        # §4.3 decides on these two; a batch that does not state them cannot
+        # be judged and is not read as "no failure" (T11 r2-02).
+        raise BatchInvalid("stage_status must give integer stage1 and stage2 exit codes")
     listed = set()
     for rel, meta in files.items():
         if not _safe_rel(rel):
@@ -242,6 +240,14 @@ def _check_result(res: dict, n: int, listed: set[str], files: dict) -> None:
                 raise BatchInvalid(f"results line {n}: new row lacks {k}")
         if not isinstance(listing.get("url"), str):
             raise BatchInvalid(f"results line {n}: listing lacks url")
+        # Stage 1's dedupe reads these as text; anything else would raise
+        # inside the lock and stop the whole run (T11 r2-02).
+        for k in ("title", "date", "date_raw", "summary", "category", "gsam_summary"):
+            if listing.get(k) is not None and not isinstance(listing[k], str):
+                raise BatchInvalid(f"results line {n}: listing {k} must be text")
+        for k in ("title", "date", "date_raw", "date_listed", "source_name"):
+            if row.get(k) is not None and not isinstance(row[k], str):
+                raise BatchInvalid(f"results line {n}: row {k} must be text")
         after = row
     # A body comes with a success, and only with one (T11 r1-05/07): a
     # success the Mini reached this run (status ok/metadata_only, different
@@ -553,14 +559,14 @@ def _install_side_state(batch: Batch, base_dir: Path, root: Path) -> None:
     hc.write_json(marks_path, marks)
 
 
-def _record_night(root: Path, day: str, status: str) -> int:
+def _record_night(root: Path, day: str, status: str, start: str | None = None) -> int:
     """Store tonight's outcome; return how many nights in a row had no imported batch."""
     path = root / "state" / "nights.json"
     nights = hc.read_json(path, default={})
     if nights.get(day) != "imported":
         nights[day] = status
     hc.write_json(path, dict(sorted(nights.items())[-60:]))
-    return hc.night_streak(nights, day)
+    return hc.night_streak(nights, day, start)
 
 
 def _prune_archive(root: Path, now_day: str, days: int = ARCHIVE_DAYS) -> None:
@@ -700,21 +706,23 @@ def run_import(root: Path, base_dir: Path = BASE_DIR, today: str | None = None,
                   if rec.get("status") == "disabled"
                   and str(rec.get("detail", "")).startswith("mini stage failed")]
         bad = [b for b, rec in tonight_main.items() if rec.get("status") == "rejected"]
-        late_rejected = [bid for bid, _ in report.rejected if bid not in tonight_main]
-        if late_rejected:
-            print(f"ALERT: late batch(es) rejected: {', '.join(late_rejected)}")
+        # Any batch rejected this run alerts, even on a night whose main batch
+        # did come in (a second, broken main batch must not pass silently,
+        # T11 r2-01); Stage 3 still runs on rc 7.
+        if report.rejected:
+            print(f"ALERT: batch(es) rejected: {', '.join(b for b, _ in report.rejected)}")
         if imported:
-            _record_night(root, today, "imported")
-            rc = EXIT_LATE_REJECTED if late_rejected else EXIT_OK
+            _record_night(root, today, "imported", hc.live_start_day(enable))
+            rc = EXIT_LATE_REJECTED if report.rejected else EXIT_OK
         elif failed:
             # Recorded in the registry, so a same-day rerun says the same (r1-01).
-            _record_night(root, today, "mini_failed")
+            _record_night(root, today, "mini_failed", hc.live_start_day(enable))
             rc = EXIT_MINI_FAILED
         elif bad:
-            _record_night(root, today, "rejected")
+            _record_night(root, today, "rejected", hc.live_start_day(enable))
             rc = EXIT_REJECTED
         else:
-            streak = _record_night(root, today, "missing")
+            streak = _record_night(root, today, "missing", hc.live_start_day(enable))
             print(f"ALERT: no main batch from the Mini for tonight's snapshot "
                   f"({', '.join(tonight) or 'none exported'}); publishing from EC2's stored data")
             if streak >= 2:

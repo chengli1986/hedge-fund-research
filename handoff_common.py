@@ -202,14 +202,59 @@ def load_enable(root: Path) -> dict:
 IMPORT_WAIT_SECONDS = 1800
 
 
-def night_streak(nights: dict, day: str) -> int:
+def read_issued(root: Path) -> dict[str, dict]:
+    """state/snapshots.jsonl as {snapshot_id: record}. A line that does not
+    parse (a half-written append on a full disk) is skipped, so one failed
+    write never stops every later export and import (T11 r2-04)."""
+    reg = Path(root) / "state" / "snapshots.jsonl"
+    out: dict[str, dict] = {}
+    if reg.exists():
+        for line in reg.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and isinstance(rec.get("snapshot_id"), str):
+                out[rec["snapshot_id"]] = rec
+    return out
+
+
+def append_issued(root: Path, rec: dict) -> None:
+    """Append one record durably, on a line of its own even after a torn one."""
+    reg = Path(root) / "state" / "snapshots.jsonl"
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    lead = b""
+    if reg.exists() and reg.stat().st_size:
+        with reg.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            lead = b"" if f.read(1) == b"\n" else b"\n"
+    with reg.open("ab") as f:
+        f.write(lead + (json.dumps(rec) + "\n").encode("utf-8"))
+        f.flush()
+        os.fsync(f.fileno())
+    fsync_dir(reg.parent)
+
+
+def live_start_day(enable: dict) -> str | None:
+    """The first business date whose 04:25 import falls inside the live epoch
+    now in force; None when not live (T11 r2-10)."""
+    if enable.get("mode") != "live" or not enable.get("changed_at"):
+        return None
+    t = datetime.fromisoformat(enable["changed_at"]).astimezone(BJT)
+    if (t.hour, t.minute) > (4, 25):
+        t += timedelta(days=1)
+    return t.strftime("%Y%m%d")
+
+
+def night_streak(nights: dict, day: str, start: str | None = None) -> int:
     """Nights in a row, ending at `day`, with no imported batch. Counted by
     calendar day: a night with no entry (the import never ran or died before
-    recording) counts too (T11 r1-22). Stops at the first recorded night."""
+    recording) counts too (T11 r1-22). Counting starts at `start` (the live
+    epoch's first night, r2-10) or else at the first recorded night."""
     from datetime import datetime as _dt, timedelta as _td
-    if not nights:
+    if start is None and not nights:
         return 0
-    first = min(nights)
+    first = start or min(nights)
     d = _dt.strptime(day, "%Y%m%d")
     streak = 0
     while d.strftime("%Y%m%d") >= first:
@@ -220,11 +265,12 @@ def night_streak(nights: dict, day: str) -> int:
     return streak
 
 
-def receipt_is_current(receipt: dict, enable: dict) -> bool:
+def receipt_is_current(receipt, enable: dict) -> bool:
     """A receipt counts for EC2's alerts, baselines and mail only if it was
     made for the live epoch now in force (§4.11, T11 r1-17); shadow-run and
     old-epoch receipts are kept for comparison, never consumed."""
-    return (enable.get("mode") == "live" and receipt.get("purpose") == "live"
+    return (isinstance(receipt, dict) and enable.get("mode") == "live"
+            and receipt.get("purpose") == "live"
             and receipt.get("epoch") == enable.get("epoch"))
 
 
@@ -237,7 +283,10 @@ def set_mode(root: Path, mode: str, note: str = "") -> dict:
     # The import lock too: set_mode returns only after a running import has
     # finished, and no import can start between its mode check and its
     # commit under the old epoch (T11 r1-12). An import takes minutes at most.
+    # ...and the reports lock: a report run that read the old epoch finishes
+    # before the new one is in force (T11 r2-08).
     with exclusive_lock(root / "state" / "import.lock", timeout=IMPORT_WAIT_SECONDS), \
+            exclusive_lock(root / "state" / "reports.lock", timeout=IMPORT_WAIT_SECONDS), \
             exclusive_lock(root / "state" / "enable.lock", timeout=10):
         old = load_enable(root)
         new = {"mode": mode, "epoch": old["epoch"] + 1, "changed_at": now_iso(),

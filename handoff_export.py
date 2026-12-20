@@ -50,11 +50,7 @@ def _git_head(repo: Path) -> str:
 
 def _next_snapshot_id(snap_dir: Path, registry: Path, day: str) -> str:
     """S<day>-<NN>, one past the highest NN issued today (registry or on disk)."""
-    used = set()
-    if registry.exists():
-        for line in registry.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                used.add(json.loads(line)["snapshot_id"])
+    used = set(hc.read_issued(registry.parent.parent))
     if snap_dir.exists():
         used.update(p.name for p in snap_dir.iterdir())
     nn = max((hc.snapshot_key(s)[1] for s in used
@@ -147,13 +143,9 @@ def export(root: Path, base_dir: Path = BASE_DIR, now=None, keep: int = KEEP_SNA
             # crash in between then leaves a registered snapshot nobody can
             # fetch, never a fetchable one whose batches EC2 would refuse as
             # "not issued here" (T11 r1-13).
-            registry.parent.mkdir(parents=True, exist_ok=True)
-            with registry.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"snapshot_id": sid, "epoch": enable["epoch"],
+            hc.append_issued(root, {"snapshot_id": sid, "epoch": enable["epoch"],
                                     "purpose": enable["mode"],
-                                    "created_at": manifest["created_at"]}) + "\n")
-                f.flush()
-                os.fsync(f.fileno())
+                                    "created_at": manifest["created_at"]})
             (tmp).rename(snap_dir / sid)
             hc.fsync_dir(snap_dir)
         except BaseException:

@@ -1808,15 +1808,20 @@ def load_mini_probe(source_ids: list[str], root: Path | None = None, now: dateti
     try:
         data = json.loads((run / "site-probe.json").read_text(encoding="utf-8"))
         per_source = dict(data.get("per_source") or {})
-    except (OSError, ValueError, AttributeError) as exc:
+        per_candidate = dict(data.get("per_candidate") or {})
+        runtime_s = float(data.get("runtime_s") or 0.0)
+        if not all(isinstance(v, dict) for v in list(per_source.values()) + list(per_candidate.values())):
+            raise TypeError("entries must be objects")
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        # Anything wrong with the probe file is "no usable probe": the
+        # library-side checks still run (T11 r2-09).
         raise MiniProbeMissing(f"run {run.name}: site-probe.json unusable: "
                                f"{type(exc).__name__}") from None
     for sid in source_ids:
         per_source.setdefault(sid, {"status": "FAIL", "reason": "not probed by the Mini",
                                     "articles_count": 0, "content_chars": 0,
                                     "most_recent_date": None, "elapsed_ms": 0})
-    return ({sid: per_source[sid] for sid in source_ids}, data.get("per_candidate") or {},
-            float(data.get("runtime_s") or 0.0), run.name)
+    return ({sid: per_source[sid] for sid in source_ids}, per_candidate, runtime_s, run.name)
 
 
 def main() -> int:

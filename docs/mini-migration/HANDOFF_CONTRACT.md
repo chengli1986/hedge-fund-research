@@ -71,7 +71,7 @@ DONE            manifest.json 的 sha256（最后写）
  "content":{"file":"content/<id>.txt","sha256":"…"}   // 本轮写了正文才带
 }
 ```
-`base`/`after` 只能出现上面两组字段；本轮没动的文章不必写。正文组变了且 `after` 有 `content_path`，就必须带 `content` 且 `content_path` 必须是 `content/<id>.txt`。
+`base`/`after` 只能出现上面两组字段；本轮没动的文章不必写。附不附正文只看一条规则（与 §4 相同，T11 r2-03）：`after.content_status` 是 `ok`/`metadata_only` 且正文组与 `base` 不同 → 必须带 `content`，`content_path` 必须是 `content/<id>.txt`；其余情况（失败、permafail、正文组没变）**不许**带 `content`，失败结果可以原样保留 `base` 里的旧 `content_path`。
 
 **新文章**：
 ```json
@@ -90,6 +90,7 @@ DONE            manifest.json 的 sha256（最后写）
 - 已存文章，每组：当前值＝base → 应用；当前值＝after → 已应用；当前值是之前导入写的 → 只有更好（ok > metadata_only > failed/permafail）或同级但快照更新才应用；其他（EC2 自己在快照后改过）→ 保留 EC2 值、记冲突。
 - 成功结果必须带正文（T11 r1-05/07）：`after.content_status` 为 `ok`/`metadata_only` 且与 `base` 不同，就必须附 `content/<id>.txt`，`content.sha256` 与 manifest 一致，否则整包 `rejected`。失败结果（failed/permafail）**不附**正文，可以原样带回 `base` 里的旧 `content_path`（Stage 3 判失败时不清路径）。
 - 结构不对（类型错、缺字段、side 文件不能解析、出现 manifest 以外的文件或 `content/`、`side/` 以外的路径）一律整包 `rejected`，不会挡住别的批次。
+- 每个批次（含 recovery）的 manifest 必须写 `stage_status`，其中 `stage1`、`stage2` 是整数退出码，否则整包 `rejected`（T11 r2-02）；`listing` 与 `row` 里的标题、日期等文字字段必须是字符串或缺省。
 - 当夜主批次 `stage_status` 里 stage1 或 stage2 非 0（§4.3）→ 不导入、确认 `disabled`、告警；同快照的 `recovery` 与更早快照的迟到批次照常导入。
 - 正文文件：同名已存在且内容不同，只有 EC2 该行是 failed/permafail/无正文、或是没有任何行引用的孤立文件（且库完整可读）才替换（旧文件进 `quarantine/content/`）；否则该篇正文组不提交、记冲突。
 - 确认（`acks-get`）：`imported`（含重放时重发）、`disabled`、`rejected`。Mini 收到 `imported`/`disabled` 才删本地批次；没收到确认的每晚重推。
@@ -104,7 +105,7 @@ receipt.json  {"task","run_id","started_at","finished_at"(ISO，带时区),"exit
 ```
 `purpose`/`epoch` 照抄本次所用快照的 manifest（没用快照的任务取当晚最新快照的）。EC2 只认 `purpose=live` 且 `epoch` 等于当前期号的回执：影子期和旧期号的回执只存档，不装基线、不发信、不算存活（T11 r1-17）。
 
-接收端在回 `OK` 前核对：回执 9 个字段齐全、`task`/`run_id` 与命令一致；成功（`exit_code=0` 且未超时）的运行必须带下表的附件，否则 `REFUSED`，Mini 修好后用**新的运行 ID** 重推（T11 r1-18）。
+接收端在回 `OK` 前核对：回执 9 个字段齐全、类型对（`exit_code` 整数、`timed_out` 布尔、时间带时区）、`task`/`run_id` 与命令一致；附件须是普通文件；`site-probe.json` 的 `per_source`/`per_candidate` 是对象、`runtime_s` 是数字；成功（`exit_code=0` 且未超时）的运行必须带下表的附件，否则 `REFUSED`，Mini 修好后用**新的运行 ID** 重推（T11 r1-18）。
 
 另按任务带：
 
@@ -132,4 +133,9 @@ receipt.json  {"task","run_id","started_at","finished_at"(ISO，带时区),"exit
   2. 等正在跑的 gmia-daily 结束：`flock /tmp/cron-locks/gmia-daily.lock true`（与 cron 包装同一把锁；拿到即表示没有在跑）；
   3. `--set-mode live`；
   4. 加新行：gmia-daily = `run_pipeline.sh --from-mini`（04:25 BJT）、`gmia-fetcher-health --from-mini --email`（排在 Mini 探针回传之后）、`gmia-handoff-reports`（`handoff_reports.py`，每天一次）；删 `gmia-nightly-test`、`gmia-content-audit`、`gmia-ab-gate`。
-- 回退（§4.10）：先 `--set-mode off`（会等正在跑的导入结束；旧期号批次此后一律 `disabled`），再恢复原 crontab，**并给会访问基金网站的每一行加合规开关**（`GMIA_COMPLIANT=1`，由 Mini 侧 T7 实现）。合规开关合并进 main 之前，「恢复原 crontab」不算可执行的回退：原入口带固定 UA，违反 §4.10 底线。
+- 回退（§4.10），按顺序（T11 r2-05/06）：
+  1. 在 Mini 上卸下 GMIA 的全部 launchd 任务，并确认没有在跑的 GMIA 进程（含 MSCI 表单路径）；Mini 动作由用户在 Mini 会话批准；
+  2. 在 EC2 注释掉 `gmia-daily --from-mini`、`gmia-fetcher-health --from-mini`、`gmia-handoff-reports`、`gmia-handoff-export`，并等 `flock /tmp/cron-locks/gmia-daily.lock true`；
+  3. `--set-mode off`（会等正在跑的导入和周报处理结束；旧期号批次此后一律 `disabled`）；
+  4. 跑一次 `python3 handoff_import.py`：把 `incoming/` 里剩下的批次判为 `disabled` 并移进隔离区（返回 6 属正常）；
+  5. 恢复原 crontab，**恢复的每一行 GMIA 任务都加 `GMIA_COMPLIANT=1`**（由 Mini 侧 T7 实现）。合规开关合并进 main 之前，「恢复原 crontab」不算可执行的回退：原入口带固定 UA，违反 §4.10 底线。

@@ -80,10 +80,30 @@ def _tar_dir(src: Path, out) -> None:
                 tar.addfile(info, f)
 
 
+class _Capped:
+    """A read-only stream that refuses to give more than `limit` bytes: tar
+    extension headers are read before a member is seen, so the budget has to
+    hold on the raw input as well (T11 r2-07)."""
+
+    def __init__(self, raw, limit: int):
+        self.raw, self.left = raw, limit
+
+    def read(self, n: int = -1) -> bytes:
+        want = self.left + 1 if n is None or n < 0 else min(n, self.left + 1)
+        data = self.raw.read(want)
+        self.left -= len(data)
+        if self.left < 0:
+            raise Refused("upload too large")
+        return data
+
+
 def unpack(stream, dest: Path, max_bytes: int, max_files: int) -> int:
     """Unpack a tar stream into the empty directory `dest`; Refused on anything odd."""
     total = 0
     count = 0
+    made: set[str] = set()
+    # Raw input: the file data plus headers and padding for every member.
+    stream = _Capped(stream, max_bytes + 1024 * (max_files + 8))
     try:
         with tarfile.open(fileobj=stream, mode="r|") as tar:
             for member in tar:
@@ -94,8 +114,12 @@ def unpack(stream, dest: Path, max_bytes: int, max_files: int) -> int:
                     raise Refused(f"unsafe name in upload: {member.name!r}")
                 # Every member -- directories too -- counts against the
                 # budget, with 512 bytes for its header (T11 r1-16).
-                count += 1
-                total += 512 + (member.size if member.isfile() else 0)
+                # Implicit parent directories count as members too (r2-07).
+                parts = name.split("/")
+                new_dirs = {"/".join(parts[:i]) for i in range(1, len(parts))} - made
+                made |= new_dirs | ({name} if member.isdir() else set())
+                count += 1 + len(new_dirs)
+                total += 512 * (1 + len(new_dirs)) + (member.size if member.isfile() else 0)
                 if count > max_files or total > max_bytes:
                     raise Refused("upload too large")
                 if member.isdir():
@@ -171,19 +195,43 @@ def _check_receipt(rec, task: str, run_id: str, tmp: Path) -> None:
         raise Refused(f"receipt lacks {missing}")
     if rec["task"] != task or rec["run_id"] != run_id:
         raise Refused("receipt task/run_id differ from the command's")
-    if rec["purpose"] not in ("live", "shadow") or not isinstance(rec["epoch"], int):
+    if rec["purpose"] not in ("live", "shadow") or not _is_int(rec["epoch"]):
         raise Refused("receipt purpose/epoch invalid")
+    if not (rec["exit_code"] is None or _is_int(rec["exit_code"])) \
+            or not isinstance(rec["timed_out"], bool):
+        raise Refused("receipt exit_code must be an integer and timed_out a boolean")
+    for k in ("started_at", "finished_at"):
+        if not _is_aware_iso(rec[k]):
+            raise Refused(f"receipt {k} must be an ISO time with a time zone")
     if rec["exit_code"] == 0 and not rec["timed_out"]:
         for need in REQUIRED_ON_SUCCESS.get(task, ()):
-            if not any(list(tmp.glob(alt)) for alt in need.split("|")):
+            if not any(p.is_file() and not p.is_symlink()
+                       for alt in need.split("|") for p in tmp.glob(alt)):
                 raise Refused(f"a successful {task} run must send {need}")
     if task == "gmia-fetcher-health" and (tmp / "site-probe.json").is_file():
         try:
             data = json.loads((tmp / "site-probe.json").read_text(encoding="utf-8"))
         except ValueError:
             raise Refused("site-probe.json does not parse") from None
-        if not isinstance(data, dict) or not isinstance(data.get("per_source", {}), dict):
-            raise Refused("site-probe.json has no per_source object")
+        if (not isinstance(data, dict) or not isinstance(data.get("per_source", {}), dict)
+                or not isinstance(data.get("per_candidate", {}), dict)
+                or not all(isinstance(v, dict) for v in data.get("per_source", {}).values())
+                or not isinstance(data.get("runtime_s", 0), (int, float))
+                or isinstance(data.get("runtime_s", 0), bool)):
+            raise Refused("site-probe.json: per_source/per_candidate must be objects of "
+                          "objects and runtime_s a number")
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_aware_iso(v) -> bool:
+    from datetime import datetime
+    try:
+        return isinstance(v, str) and datetime.fromisoformat(v).tzinfo is not None
+    except ValueError:
+        return False
 
 
 def _fsync_dir(path: Path) -> None:

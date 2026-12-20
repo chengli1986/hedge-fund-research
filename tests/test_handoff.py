@@ -97,8 +97,7 @@ def make_batch(root, sid, results, kind="main", nn=1, contents=None, stage_statu
         p.parent.mkdir(exist_ok=True)
         p.write_text(text)
         files[f"content/{name}"] = {"sha256": hc.sha256_file(p)}
-    snap = {r["snapshot_id"]: r for r in map(json.loads, (root / "state" / "snapshots.jsonl")
-                                             .read_text().splitlines())}.get(sid, {})
+    snap = hc.read_issued(root).get(sid, {})
     manifest = {"format": 1, "batch_id": bid, "kind": kind, "snapshot_id": sid,
                 "epoch": snap.get("epoch") if epoch is None else epoch,
                 "purpose": snap.get("purpose") if purpose is None else purpose,
@@ -705,7 +704,8 @@ def test_receiver_serves_snapshots_and_content(env):
 
 
 def _receipt(task, run_id, **kw):
-    r = {"task": task, "run_id": run_id, "started_at": "s", "finished_at": "f", "exit_code": 0,
+    r = {"task": task, "run_id": run_id, "started_at": "2026-12-21T04:30:00+08:00",
+         "finished_at": "2026-12-21T04:40:00+08:00", "exit_code": 0,
          "timed_out": False, "mini_code_sha": "abc", "purpose": "live", "epoch": 1}
     r.update(kw)
     return json.dumps(r).encode()
@@ -760,7 +760,7 @@ def test_the_receiver_uses_the_standard_library_only():
     mods = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)}
     mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
     assert mods <= {"__future__", "io", "json", "os", "re", "shutil", "sys", "tarfile", "pathlib",
-                    "hashlib"}
+                    "hashlib", "datetime"}
 
 
 # ------------------------------------------------------------------ §4.8b known_block scope
@@ -929,10 +929,15 @@ def test_live_audit_ignores_moved_jobs_ec2_history():
 
 def test_a_weekly_task_not_due_since_the_switch_is_not_stale():
     import gmia_liveness_audit as la
-    now = datetime(2026, 12, 20, 21, 2, tzinfo=timezone.utc)
-    since = now - timedelta(days=1)
+    now = datetime(2026, 12, 20, 21, 2, tzinfo=timezone.utc)     # Mon 12-21 05:02 BJT
+    since = now - timedelta(hours=2)
     v = {x["stage"]: x["status"] for x in la.receipt_problems({}, now, since=since)}
     assert v["mini:gmia-content-audit"] == la.OK
+    # Switched Sat noon BJT: Sunday's 06:05 audit is due and missing (T11 r2-11).
+    since = datetime(2026, 12, 19, 4, 0, tzinfo=timezone.utc)
+    v = {x["stage"]: x["status"] for x in la.receipt_problems({}, now, since=since)}
+    assert v["mini:gmia-content-audit"] == la.STALE
+    assert v["mini:gmia-ab-gate"] == la.OK                         # due Mon 07:20
     v = {x["stage"]: x["status"] for x in la.receipt_problems({}, now)}
     assert v["mini:gmia-content-audit"] == la.STALE
 
@@ -944,3 +949,117 @@ def test_pipeline_from_mini_imports_then_gates_stage_three():
     assert 'if [[ $import_rc -eq 0 || $import_rc -eq 7 ]]; then' in branch
     # stages 1-2 never run in the --from-mini branch
     assert "fetch_articles.py" not in branch.split("fi\n\n")[0]
+
+# ------------------------------------------------------------------ T11 recheck 1/2
+
+def test_a_second_broken_main_batch_alerts_on_a_good_night(env):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    sid = issue(root, base, day="20261220")
+    make_batch(root, sid, [])
+    bid2 = make_batch(root, sid, [], nn=2)
+    (root / "inbox" / "incoming" / bid2 / "DONE").write_text("tampered")
+    rc, rep = run(root, base, today="20261220")
+    assert rc == hi.EXIT_LATE_REJECTED and rep.rejected[0][0] == bid2
+
+
+def test_a_listing_with_a_non_text_title_is_rejected_not_raised(env):
+    base, root, sid = _live_with_store(env, [])
+    res = new_result("c" * 16)
+    res["listing"]["title"] = ["x"]
+    bid = make_batch(root, sid, [res])
+    rc, rep = run(root, base)
+    assert rep.rejected and rep.rejected[0][0] == bid
+
+
+@pytest.mark.parametrize("st", [{}, {"stage1": 0}, {"stage1": "0", "stage2": 0},
+                                {"stage1": True, "stage2": 0}])
+def test_a_batch_must_state_integer_stage_codes(env, st):
+    base, root, sid = _live_with_store(env, [])
+    bid = make_batch(root, sid, [])
+    d = root / "inbox" / "incoming" / bid
+    m = json.loads((d / "manifest.json").read_text())
+    m["stage_status"] = st
+    mb = json.dumps(m).encode()
+    (d / "manifest.json").write_bytes(mb)
+    (d / "DONE").write_text(hc.sha256_bytes(mb))
+    assert run(root, base)[1].rejected
+
+
+def test_a_torn_issue_record_does_not_stop_export_or_import(env):
+    base, root = env
+    write_store(base, [])
+    go_live(root)
+    s1 = issue(root, base)
+    with (root / "state" / "snapshots.jsonl").open("a") as f:
+        f.write('{"snapshot_id": "S2026')                     # disk filled mid-line
+    s2 = issue(root, base)
+    assert s2 == "S20261221-02" and set(hc.read_issued(root)) == {s1, s2}
+    make_batch(root, s2, [])
+    assert run(root, base)[0] == hi.EXIT_OK
+
+
+def test_set_mode_waits_for_a_running_report_handler(env):
+    base, root = env
+    go_live(root)
+    with hc.exclusive_lock(root / "state" / "reports.lock"):
+        old = hc.IMPORT_WAIT_SECONDS
+        hc.IMPORT_WAIT_SECONDS = 0.2
+        try:
+            with pytest.raises(TimeoutError):
+                hc.set_mode(root, "off")
+        finally:
+            hc.IMPORT_WAIT_SECONDS = old
+    assert hc.load_enable(root)["mode"] == "live"
+
+
+def test_receiver_counts_implicit_parent_directories(tmp_path):
+    rx = _receiver()
+    members = [(f"d{i}/f", b"", "f") for i in range(rx.MAX_REPORT_FILES // 2 + 5)]
+    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z", _tar(members), root=tmp_path)
+    assert rc == 1 and "too large" in out.decode()
+
+
+def test_receiver_caps_the_raw_input(tmp_path):
+    rx = _receiver()
+    rc, out = _call(rx, "report-put gmia-ab-gate 20261221T000000Z",
+                    b"\0" * (rx.MAX_REPORT_BYTES + 1024 * (rx.MAX_REPORT_FILES + 9)), root=tmp_path)
+    assert rc == 1
+
+
+@pytest.mark.parametrize("bad,files", [
+    ({"exit_code": "0"}, [("ab-gate.jsonl", b"{}\n", "f")]),
+    ({"timed_out": 0}, [("ab-gate.jsonl", b"{}\n", "f")]),
+    ({"finished_at": "2026-12-21 04:40"}, [("ab-gate.jsonl", b"{}\n", "f")]),
+    ({}, [("ab-gate.jsonl", b"", "d")]),                         # a directory is not the file
+])
+def test_receiver_checks_receipt_types_and_real_files(tmp_path, bad, files):
+    rx = _receiver()
+    rid = "20261221T000000Z"
+    rc, _ = _call(rx, f"report-put gmia-ab-gate {rid}",
+                  _tar([("receipt.json", _receipt("gmia-ab-gate", rid, **bad), "f")] + files),
+                  root=tmp_path)
+    assert rc == 1
+
+
+def test_a_probe_with_wrong_types_is_no_probe(tmp_path):
+    gfh = _health()
+    now = datetime(2026, 12, 21, 21, 0, tzinfo=timezone.utc)
+    go_live(tmp_path)
+    _report(tmp_path, "gmia-fetcher-health", "20261221T204500Z",
+            {"exit_code": 0, "finished_at": (now - timedelta(minutes=10)).isoformat(),
+             "purpose": "live", "epoch": 1},
+            {"site-probe.json": json.dumps({"per_source": {}, "runtime_s": {"x": 1}})})
+    with pytest.raises(gfh.MiniProbeMissing):
+        gfh.load_mini_probe(["a"], root=tmp_path, now=now)
+
+
+def test_first_live_nights_count_even_with_no_record():
+    import gmia_liveness_audit as la
+    # Live from 12-20 (before 04:25): the 20th never ran, the 21st had no batch.
+    assert la.missing_nights({"20261221": "missing"}, "20261221", "20261220") == 2
+    assert la.missing_nights({}, "20261221", "20261220") == 2
+    assert la.missing_nights({"20261219": "missing"}, "20261219", "20261220") == 0
+    enable = {"mode": "live", "changed_at": "2026-12-20T05:00:00+08:00"}
+    assert hc.live_start_day(enable) == "20261221"

@@ -79,6 +79,15 @@ MINI_TASKS = {
     "gmia-fetch": 1.5, "gmia-nightly-test": 1.5, "gmia-fetcher-health": 1.5,
     "gmia-content-audit": 8, "gmia-ab-gate": 8,
 }
+# When each Mini task is due, Beijing time (§4.3): (weekday Mon=0 or None for
+# daily, hour, minute). Used for the first run after the switch to live
+# (T11 r2-11); afterwards the gap above decides.
+MINI_SCHEDULE_BJT = {
+    "gmia-fetch": (None, 3, 45), "gmia-nightly-test": (None, 3, 30),
+    "gmia-fetcher-health": (None, 4, 30),
+    "gmia-content-audit": (6, 6, 5), "gmia-ab-gate": (0, 7, 20),
+}
+FIRST_RUN_GRACE_HOURS = 3
 MOVED_FROM_EC2 = ("gmia-nightly-test", "gmia-content-audit", "gmia-ab-gate")
 # The snapshot export runs on EC2 whenever the handoff is not off (shadow or live).
 HANDOFF_EC2_JOBS = {"gmia-handoff-export": 1.5}
@@ -539,6 +548,17 @@ def expected_jobs(mode: str) -> dict[str, float]:
     return jobs
 
 
+def first_due(since: datetime, sched: tuple) -> datetime:
+    """The first scheduled run at or after `since` (Beijing time table)."""
+    bjt = timezone(timedelta(hours=8))
+    weekday, hh, mm = sched
+    t = since.astimezone(bjt)
+    cand = t.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    while cand < t or (weekday is not None and cand.weekday() != weekday):
+        cand += timedelta(days=1)
+    return cand
+
+
 def receipt_problems(receipts: dict[str, list[dict]], now: datetime,
                      since: Optional[datetime] = None) -> list[dict]:
     """Verdicts for the Mini's tasks from their newest receipt (§4.7):
@@ -552,10 +572,14 @@ def receipt_problems(receipts: dict[str, list[dict]], now: datetime,
         last = recs[-1] if recs else None
         ref = parse_iso(str((last or {}).get("finished_at", "")))
         if last is None and since is not None:
-            st, _ = classify_staleness(now, since, gap)
-            if st != STALE:
+            due = first_due(since, MINI_SCHEDULE_BJT[task])
+            if now < due + timedelta(hours=FIRST_RUN_GRACE_HOURS):
                 out.append(_verdict(f"mini:{task}", OK, "not due yet since the switch to live"))
-                continue
+            else:
+                out.append(_verdict(f"mini:{task}", STALE,
+                                    f"first run since the switch, due {due.isoformat()}, "
+                                    "sent no receipt", key=f"mini:{task}:first"))
+            continue
         status, age = classify_staleness(now, ref, gap)
         if status == STALE:
             out.append(_verdict(f"mini:{task}", STALE,
@@ -598,9 +622,17 @@ def _read_receipts(root: Path, enable: Optional[dict] = None) -> dict[str, list[
     return out
 
 
-def missing_nights(nights: dict, today: Optional[str] = None) -> int:
+def missing_nights(nights: dict, today: Optional[str] = None,
+                   start: Optional[str] = None) -> int:
+    """Nights without a Mini batch up to `today`. With `start` (the live
+    epoch's first import night) nights before it are ignored and a night
+    after it with no record at all still counts (T11 r2-10); the count only
+    includes nights whose 04:25 import is already due."""
     hc = _handoff()
-    return hc.night_streak(nights, today or (max(nights) if nights else "19700101"))
+    today = today or (max(nights) if nights else "19700101")
+    if start is not None and today < start:
+        return 0
+    return hc.night_streak(nights, today, start)
 
 
 def check_handoff(now: datetime) -> list[dict]:
@@ -620,7 +652,7 @@ def check_handoff(now: datetime) -> list[dict]:
     except Exception as exc:  # noqa: BLE001
         out.append(_verdict("handoff:batches", BAIL, f"nights.json unreadable: {exc}"))
         return out
-    streak = missing_nights(nights, hc.business_date(now))
+    streak = missing_nights(nights, hc.business_date(now), hc.live_start_day(enable))
     if streak >= MISSING_NIGHTS_ESCALATE:
         out.append(_verdict("handoff:batches", BAIL,
                             f"{streak} nights in a row without a Mini batch (escalation, §7)",
