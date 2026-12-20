@@ -179,6 +179,41 @@ def test_export_writes_a_verified_snapshot(env):
     assert hx.latest_ready(root).name == "S20261221-02"
 
 
+def test_export_carries_candidates_and_ab_history_byte_for_byte(env):
+    # The Mini probes candidates and judges the A/B gate against EC2's own
+    # files, never a GitHub or Mini-local copy (MINI-WEBDEV questions 2 and 4).
+    base, root = env
+    write_store(base, [])
+    (base / "config").mkdir(exist_ok=True)
+    (base / "config" / "fund_candidates.json").write_text('{"candidates": []}\n')
+    (base / "data" / "ab-gate.jsonl").write_text('{"at": "x", "disagreed": []}\n')
+    hc.set_mode(root, "shadow")
+    d = root / "outbox" / "snapshots" / issue(root, base)
+    manifest = json.loads((d / "manifest.json").read_text())
+    for name, src in (("fund_candidates.json", "config/fund_candidates.json"),
+                      ("ab-gate.jsonl", "data/ab-gate.jsonl")):
+        assert (d / name).read_bytes() == (base / src).read_bytes()
+        assert manifest["files"][name]["sha256"] == hc.sha256_file(base / src)
+
+
+def test_export_without_candidates_history_or_pause_still_works(env):
+    base, root = env
+    write_store(base, [])
+    hc.set_mode(root, "shadow")
+    d = root / "outbox" / "snapshots" / issue(root, base)
+    assert not (d / "fund_candidates.json").exists() and not (d / "msci-form-pause.json").exists()
+    assert (d / "ab-gate.jsonl").read_bytes() == b""       # always there, empty if EC2 has none
+
+
+def test_export_carries_an_msci_form_pause_set_on_ec2(env):
+    base, root = env
+    write_store(base, [])
+    (base / "data" / "msci-form-pause.json").write_text('{"until": "2026-12-23T03:50:00+08:00"}')
+    hc.set_mode(root, "shadow")
+    d = root / "outbox" / "snapshots" / issue(root, base)
+    assert (d / "msci-form-pause.json").read_bytes() == (base / "data" / "msci-form-pause.json").read_bytes()
+
+
 def test_export_keeps_only_the_newest_snapshots(env):
     base, root = env
     hc.set_mode(root, "shadow")
