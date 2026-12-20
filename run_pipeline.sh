@@ -11,6 +11,21 @@ PIPELINE_START_EPOCH=$(date +%s)
 
 echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] Pipeline starting"
 
+# --from-mini (docs/mini-migration/TASKBOOK.md §4.3): the Mac Mini ran stages
+# 0-2 and sent a batch; this run imports it (handoff_import.py) and goes on
+# with stages 3-5. Without the flag the pipeline runs every stage here, as it
+# always has. The flag is only used once the handoff mode is "live" (switch
+# step, the user's decision); a fallback is simply dropping it again.
+FROM_MINI=0
+if [[ "${1:-}" == "--from-mini" ]]; then
+  FROM_MINI=1
+elif [[ -n "${1:-}" ]]; then
+  echo "FATAL: unknown argument: $1"; exit 2
+fi
+failed_stages=()
+
+if [[ $FROM_MINI -eq 0 ]]; then
+
 # --- Weekly entrypoint validation pre-check (non-fatal) ---
 LAST_VALIDATE_FILE="config/.last_validated"
 RUN_VALIDATION=0
@@ -67,8 +82,6 @@ else
 fi
 # --- end entrypoint validation pre-check ---
 
-failed_stages=()
-
 # Stage 1: fetch metadata (source identity validated internally)
 if python3 fetch_articles.py; then
   # Stage 1b: a listing that shows only "October 2026" is stored as the month's
@@ -92,6 +105,30 @@ if python3 fetch_articles.py; then
 else
   failed_stages+=("Stage1:fetch")
   echo "WARN: Stage 1 failed — skipping Stage 2 and Stage 3"
+fi
+
+else
+  # Import first, always (TASKBOOK §4.3): late batches from earlier nights go
+  # in even when tonight's is missing. Exit codes are handoff_import.py's:
+  # 0 = tonight's batch imported and the Mini's stages 1-2 were ok -> stage 3;
+  # anything else alerts and skips stage 3, the same rule as a failed fetch
+  # here (3 = no batch tonight, 4 = a batch rejected, 5 = the Mini reported a
+  # failed stage, 6 = handoff not live, 1 = import could not run; 7 = tonight
+  # is fine but a LATE batch was rejected: alert, stage 3 still runs). 3b, 4
+  # and 5 still run on what EC2 has.
+  python3 handoff_import.py
+  import_rc=$?
+  if [[ $import_rc -eq 0 || $import_rc -eq 7 ]]; then
+    if [[ $import_rc -eq 7 ]]; then
+      failed_stages+=("Import:late-batch-rejected")
+    fi
+    if ! python3 analyze_articles.py; then
+      failed_stages+=("Stage3:analyze")
+    fi
+  else
+    failed_stages+=("Import:rc=$import_rc")
+    echo "WARN: Mini batch import did not succeed (rc=$import_rc) — skipping Stage 3 (LLM analysis)"
+  fi
 fi
 
 # Stage 3b: tag every summarised article that has no tags yet (taxonomy.py,

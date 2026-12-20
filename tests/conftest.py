@@ -76,6 +76,13 @@ GMIA_TEST_STATE_ROOT = os.path.realpath(_tempfile.mkdtemp(prefix="gmia-publish-s
 os.environ["GMIA_PUBLISH_STATE_ROOT"] = GMIA_TEST_STATE_ROOT
 _atexit.register(_shutil.rmtree, GMIA_TEST_STATE_ROOT, True)
 
+# Mac Mini handoff: never read or write the real ~/gmia-handoff from a test,
+# and never inherit a GMIA_RUN_ENV from the shell (it changes known_block).
+GMIA_TEST_HANDOFF_ROOT = os.path.realpath(_tempfile.mkdtemp(prefix="gmia-handoff-test-"))
+os.environ["GMIA_HANDOFF_ROOT"] = GMIA_TEST_HANDOFF_ROOT
+os.environ.pop("GMIA_RUN_ENV", None)
+_atexit.register(_shutil.rmtree, GMIA_TEST_HANDOFF_ROOT, True)
+
 # live-pages P2a：测试模式的唯一开关＝PUBLISH_SH_TEST_ROOT（任务书实现选择第 3、13 条）。无条件新建一个会话级测试根
 # （不沿用外面传进来的值），本进程与所有子进程（profile-refresh、pipeline 的 shell 测试、交接演练）都按它进测试模式；
 # 各用例要独立的根时自己 monkeypatch 成 tmp_path 下的新根。读端从仓内 vendored 固定版本 import。

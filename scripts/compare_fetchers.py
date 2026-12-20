@@ -209,7 +209,9 @@ def _record(results: list[dict]) -> None:
 
 
 def _load_sources() -> list[dict]:
-    return json.loads((BASE_DIR / "config" / "sources.json").read_text())["sources"]
+    import handoff_common
+    return handoff_common.effective_sources(
+        json.loads((BASE_DIR / "config" / "sources.json").read_text())["sources"])
 
 
 def main() -> int:

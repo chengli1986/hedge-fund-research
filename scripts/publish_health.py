@@ -545,10 +545,20 @@ def _read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
+def _effective(sources: list[dict]) -> list[dict]:
+    """known_block as it applies where the probes ran (handoff §4.8b)."""
+    try:
+        import handoff_common
+        return handoff_common.effective_sources(sources)
+    except Exception as exc:  # noqa: BLE001 -- the page still renders
+        print(f"WARN: known_block scoping skipped: {type(exc).__name__}: {exc}")
+        return sources
+
+
 def load_inputs(now: datetime) -> dict:
     """Read every input. A missing or unreadable one becomes stale, not a crash."""
     return {
-        "sources": _read_json(SOURCES_FILE, {}).get("sources", []),
+        "sources": _effective(_read_json(SOURCES_FILE, {}).get("sources", [])),
         "inspection": _read_json(INSPECTION_FILE, {}),
         "probe": _read_json(PROBE_FILE, {}),
         "rows": _read_jsonl(ARTICLES_FILE),

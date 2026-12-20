@@ -4106,6 +4106,93 @@ def listing_fetcher(source: dict):
     return FETCHERS.get(source["id"])
 
 
+HOST_MISMATCH = "host_mismatch"
+
+
+def classify_listing_article(source: dict, art: dict, existing_ids: set[str],
+                             existing_keys: dict, stored_by_id: dict) -> tuple[str | None, str]:
+    """Stage 1's per-article dedupe: (article id, "") to store it, (None, reason) to skip.
+
+    Shared by fetch_source and by the Mini batch import (handoff_import.py,
+    TASKBOOK §4.6 step 3), which re-runs it under the store lock against the
+    latest rows: the URL id, the reused-URL issue rule and the title+date (or
+    dedupe_on_title) key. An accepted article is added to existing_ids and
+    existing_keys, so a second copy in the same listing or batch is skipped.
+    HOST_MISMATCH is the reason for a URL off the source's expected host.
+    """
+    source_id = source["id"]
+    expected_host = source["expected_hostname"]
+    if expected_host and not _validate_hostname(art["url"], expected_host):
+        log.warning("SOURCE_MISMATCH: %s article URL %s does not match expected host %s",
+                   source_id, art["url"], expected_host)
+        return None, HOST_MISMATCH
+    aid = article_id(source_id, art["url"])
+    if aid in existing_ids:
+        # Some URLs are reused for every issue: Franklin's series cards link
+        # the series page (/articles/series/from-the-market-desk) and its
+        # monthly posts reuse a path (.../global-macro-insights). Hashing the
+        # URL alone made every later issue look stored -- three were being
+        # dropped on 2026-09-14.
+        #
+        # Until 2026-09-16 a new issue had to differ in BOTH title and date,
+        # so a series with a stable headline ("Weekly Market Update", every
+        # week) was dropped forever, silently, while the source still
+        # reported "10 articles found, 0 new". A dropped issue is invisible
+        # and permanent; a wrongly ingested one is visible and stage 3
+        # already refuses to publish a body it has published before
+        # (duplicate_body). So a date that moved FORWARD is a new issue
+        # whatever the title says, a date that moved backwards is still read
+        # as a correction, and every skip says why.
+        stored = stored_by_id.get(aid)
+        date = art.get("date")
+        title_changed = bool(stored and _title_key(art.get("title", ""))
+                             != _title_key(stored.get("title", "")))
+        stored_date = (stored or {}).get("date")
+        # scripts/refine_dates.py replaces a month-only listing date with the
+        # real day and keeps the listing's in date_listed. The listing keeps
+        # showing the month, so compare against what it showed: with the
+        # refined day, an edited title read as a new issue at the same URL
+        # (2026-10-09, Baillie Gifford "EM: enough is not enough" stored twice).
+        listed_date = (stored or {}).get("date_listed") or stored_date
+        skip_reason = ""
+        if not stored:
+            skip_reason = "already stored"
+        elif not date:
+            skip_reason = "listing row has no date, so there is no issue key to store it under"
+        elif not stored_date:
+            skip_reason = "the stored article has no date to compare against"
+        elif date in (stored_date, listed_date):
+            skip_reason = ("same date as the stored article — an edited title is still that article"
+                           if title_changed else "same title and same date")
+        elif (not title_changed and stored_date[:7] == date[:7]
+                and (_is_month_granular(stored) or _is_month_granular(art))):
+            skip_reason = (f"same month ({date[:7]}) and the date is month-granular "
+                           f"({stored_date} -> {date}) — a re-normalised date, not a new issue")
+        elif not title_changed and _date_gap_days(stored_date, date) < ISSUE_MIN_GAP_DAYS:
+            skip_reason = (f"same title and the date moved {stored_date} -> {date}, under the "
+                           f"{ISSUE_MIN_GAP_DAYS}-day issue gap — read as a correction")
+        if skip_reason:
+            log.info("  %s: skipped %r at %s -- %s", source_id, art.get("title", ""),
+                     art["url"], skip_reason)
+            return None, skip_reason
+        aid = article_id(source_id, art["url"], issue_date=date)
+        if aid in existing_ids:
+            return None, "this issue is already stored"
+    key = (source_id, _title_key(art.get("title", "")),
+           "*" if source.get("dedupe_on_title") else art.get("date"))
+    if key[1] and key[2] and key in existing_keys:
+        log.info("  %s: skipped %r at %s -- same title and date as stored article %s",
+                 source_id, art.get("title", ""), art["url"], existing_keys[key])
+        return None, f"same title and date as stored article {existing_keys[key]}"
+    if key[1] and key[2]:
+        existing_keys[key] = aid
+    # Add immediately: a fetcher can return the same URL twice in one
+    # result list (wellington did), and the on-disk check alone lets every
+    # occurrence through — this was the source of jsonl duplicate rows.
+    existing_ids.add(aid)
+    return aid, ""
+
+
 def fetch_source(source: dict, existing_ids: set[str], dry_run: bool = False,
                  existing_keys: dict | None = None,
                  existing_rows: list[dict] | None = None) -> list[dict]:
@@ -4207,85 +4294,22 @@ def fetch_source(source: dict, existing_ids: set[str], dry_run: bool = False,
     # field would keep ingesting articles from any host and look healthy.
     # test_config_consistency.test_every_source_declares_expected_hostname keeps
     # the field present for every source, so reading it directly is safe and a
-    # missing one fails loudly instead of failing open.
-    expected_host = source["expected_hostname"]
+    # missing one fails loudly instead of failing open. classify_listing_article
+    # reads it that way for every article.
 
     new_articles = []
     mismatch_count = 0
     gated_count = 0
     now = datetime.now(BJT).isoformat()
     for art in raw_articles:
-        if expected_host and not _validate_hostname(art["url"], expected_host):
-            log.warning("SOURCE_MISMATCH: %s article URL %s does not match expected host %s",
-                       source_id, art["url"], expected_host)
+        aid, reason = classify_listing_article(source, art, existing_ids, existing_keys, stored_by_id)
+        if reason == HOST_MISMATCH:
             mismatch_count += 1
             continue
         if art.get("gated"):
             gated_count += 1
-        aid = article_id(source_id, art["url"])
-        if aid in existing_ids:
-            # Some URLs are reused for every issue: Franklin's series cards link
-            # the series page (/articles/series/from-the-market-desk) and its
-            # monthly posts reuse a path (.../global-macro-insights). Hashing the
-            # URL alone made every later issue look stored -- three were being
-            # dropped on 2026-09-14.
-            #
-            # Until 2026-09-16 a new issue had to differ in BOTH title and date,
-            # so a series with a stable headline ("Weekly Market Update", every
-            # week) was dropped forever, silently, while the source still
-            # reported "10 articles found, 0 new". A dropped issue is invisible
-            # and permanent; a wrongly ingested one is visible and stage 3
-            # already refuses to publish a body it has published before
-            # (duplicate_body). So a date that moved FORWARD is a new issue
-            # whatever the title says, a date that moved backwards is still read
-            # as a correction, and every skip says why.
-            stored = stored_by_id.get(aid)
-            date = art.get("date")
-            title_changed = bool(stored and _title_key(art.get("title", ""))
-                                 != _title_key(stored.get("title", "")))
-            stored_date = (stored or {}).get("date")
-            # scripts/refine_dates.py replaces a month-only listing date with the
-            # real day and keeps the listing's in date_listed. The listing keeps
-            # showing the month, so compare against what it showed: with the
-            # refined day, an edited title read as a new issue at the same URL
-            # (2026-10-09, Baillie Gifford "EM: enough is not enough" stored twice).
-            listed_date = (stored or {}).get("date_listed") or stored_date
-            skip_reason = ""
-            if not stored:
-                skip_reason = "already stored"
-            elif not date:
-                skip_reason = "listing row has no date, so there is no issue key to store it under"
-            elif not stored_date:
-                skip_reason = "the stored article has no date to compare against"
-            elif date in (stored_date, listed_date):
-                skip_reason = ("same date as the stored article — an edited title is still that article"
-                               if title_changed else "same title and same date")
-            elif (not title_changed and stored_date[:7] == date[:7]
-                    and (_is_month_granular(stored) or _is_month_granular(art))):
-                skip_reason = (f"same month ({date[:7]}) and the date is month-granular "
-                               f"({stored_date} -> {date}) — a re-normalised date, not a new issue")
-            elif not title_changed and _date_gap_days(stored_date, date) < ISSUE_MIN_GAP_DAYS:
-                skip_reason = (f"same title and the date moved {stored_date} -> {date}, under the "
-                               f"{ISSUE_MIN_GAP_DAYS}-day issue gap — read as a correction")
-            if skip_reason:
-                log.info("  %s: skipped %r at %s -- %s", source_id, art.get("title", ""),
-                         art["url"], skip_reason)
-                continue
-            aid = article_id(source_id, art["url"], issue_date=date)
-            if aid in existing_ids:
-                continue
-        key = (source_id, _title_key(art.get("title", "")),
-               "*" if source.get("dedupe_on_title") else art.get("date"))
-        if key[1] and key[2] and key in existing_keys:
-            log.info("  %s: skipped %r at %s -- same title and date as stored article %s",
-                     source_id, art.get("title", ""), art["url"], existing_keys[key])
+        if aid is None:
             continue
-        if key[1] and key[2]:
-            existing_keys[key] = aid
-        # Add immediately: a fetcher can return the same URL twice in one
-        # result list (wellington did), and the on-disk check alone lets every
-        # occurrence through — this was the source of jsonl duplicate rows.
-        existing_ids.add(aid)
         new_articles.append({
             "id": aid,
             "source_id": source_id,
