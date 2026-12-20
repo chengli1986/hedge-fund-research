@@ -40,9 +40,9 @@
 	<key>RunAtLoad</key>
 	<false/>
 	<key>StandardErrorPath</key>
-	<string>__HOME__/gmia-mini/logs/launchd-fetcher-health.log</string>
+	<string>__HOME__/gmia-mini/logs/launchd-site-health.log</string>
 	<key>StandardOutPath</key>
-	<string>__HOME__/gmia-mini/logs/launchd-fetcher-health.log</string>
+	<string>__HOME__/gmia-mini/logs/launchd-site-health.log</string>
 	<key>StartCalendarInterval</key>
 	<dict>
 		<key>Hour</key>

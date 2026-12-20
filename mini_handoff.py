@@ -1076,7 +1076,7 @@ def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_conte
         env = {**stage_env(root, manifest["purpose"]), **(extra_env or {})}
         inherit_msci_pause(snap, env)
         rc, timed_out = run_stage([py, *argv_for(code, out)], code, env, deadline,
-                                  root / "logs" / f"{task}-{run_id}.log")
+                                  root / "logs" / "tasks" / f"{task}-{run_id}.log")
         attachments = attachments_for(code, out)
         if rc == 0 and not timed_out and attachments is None:
             rc = RC_NO_OUTPUT

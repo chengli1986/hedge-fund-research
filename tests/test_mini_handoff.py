@@ -699,3 +699,46 @@ def test_accept_takes_article_ids_only(mini, tmp_path):
     assert mh.cmd_content_audit(mroot, ch, accept=[str(tmp_path / "victim")]) == mh.RC_CONFIG
     assert mh.cmd_content_audit(mroot, ch, accept=["../../victim"]) == mh.RC_CONFIG
     assert victim.read_text() == "keep"
+
+
+class NoReportChannel(LocalChannel):
+    """EC2 answers everything but the receipt upload fails (ssh dropped)."""
+
+    def call(self, command, data=b"", timeout=0):
+        if command.startswith("report-put"):
+            self.calls.append(command)
+            return 255, b""
+        return super().call(command, data, timeout)
+
+
+def test_a_receipt_that_does_not_reach_ec2_makes_the_job_exit_non_zero(mini):
+    """The jobs board reads launchd's exit code only (MBP-JOBS 12-20)."""
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    add_to_snapshot(root, sorted((root / "outbox" / "snapshots").iterdir())[-1].name,
+                    "fund_candidates.json", b'{"candidates": []}')
+    rc = mh.cmd_health(mroot, NoReportChannel(root, base))
+    assert rc == mh.RC_PUSH != 0
+
+
+def test_no_other_log_carries_a_job_labels_last_part(mini):
+    """The jobs board counts every file in the launchd log folder whose name
+    contains the label's last part as that job's run (MBP-JOBS 12-20)."""
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    add_to_snapshot(root, sorted((root / "outbox" / "snapshots").iterdir())[-1].name,
+                    "fund_candidates.json", b'{"candidates": []}')
+    mh.cmd_health(mroot, ch)
+    mh.cmd_nightly_test(mroot, ch)
+    import re
+    labels, logs = {}, {}
+    for t in sorted((Path(mh.__file__).parent / "mini" / "launchd").glob("*.plist.in")):
+        text = t.read_text()
+        label = re.search(r"<key>Label</key>\s*<string>com\.gmia\.([^<]+)</string>", text).group(1)
+        labels[label] = Path(re.search(r"<key>StandardOutPath</key>\s*<string>([^<]+)</string>",
+                                       text).group(1)).name
+    names = set(logs) | set(labels.values()) | {p.name for p in (mroot / "logs").iterdir() if p.is_file()}
+    for label, own in labels.items():
+        theirs = [n for n in names if label in n and n != own
+                  and not (label == "fetch" and n.startswith("gmia-fetch-"))]
+        assert not theirs, (label, theirs)

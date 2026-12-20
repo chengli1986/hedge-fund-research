@@ -60,6 +60,14 @@ Chromium on about:blank (TASKBOOK §2 lists it as unverified).
   submission (with the 72-hour pause after any failure, shared by stage 2,
   the health probe and the content audit).
 
+## Log names and the jobs board
+The jobs board (jobs-board, collected from the MacBook Air every 30 min) takes a
+job's last run from its launchd log and from every file in that folder whose
+name contains the last part of the job's label. `fetch` is a substring of
+`fetcher-health`, so the health job logs to `launchd-site-health.log` and the
+task logs go to `logs/tasks/`: no file in `logs/` other than the fetch job's own
+contains "fetch" (a fetch that did not run must not look alive).
+
 ## Working tree (`~/gmia-mini`)
 
 `snapshots/` verified EC2 snapshots · `content-mirror/` EC2's content/ ·
