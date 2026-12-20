@@ -128,7 +128,7 @@ receipt.json  {"task","run_id","started_at","finished_at"(ISO，带时区),"exit
 
 - `python3 handoff_import.py --set-mode shadow|live|off`：每次切换开新期号；`--status` 查看。
 - 影子期：EC2 crontab 加 `gmia-handoff-export`（03:20 BJT）和 `gmia-handoff-import`（04:25 BJT，`python3 handoff_import.py`：非 live 时只把批次移进 `shadow/` 并确认 `disabled`，不碰文章库，返回 0；T11 r1-14）。原 gmia-daily 不动。
-- 正式切换，按顺序（T11 r1-15）：
+- 正式切换，按顺序（T11 r1-15）；切换时间请避开北京时间 03:20～07:20（当晚影子快照会让首个周任务回执不被承认，T11 r3-3）：
   1. 在 EC2 crontab 注释掉原 gmia-daily（以及 `gmia-handoff-import`）；
   2. 等正在跑的 gmia-daily 结束：`flock /tmp/cron-locks/gmia-daily.lock true`（与 cron 包装同一把锁；拿到即表示没有在跑）；
   3. `--set-mode live`；
