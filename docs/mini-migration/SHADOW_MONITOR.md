@@ -1,6 +1,32 @@
 # 影子期监测（T13 附件，小任务书 v0.1）
 
 ## §0 当前进度
+- **12-20 用户改定（办法 2）：停做影子日报脚本（下文 v0.1–v0.3 作废，仅留作记录）。** 「Mini 任务跑没跑成功」由 Jobs 监控台（jobs.html，Air 每 30 分钟收集，只显示不提醒）看；出问题的邮件提醒改为：EC2 现有 `gmia_liveness_audit` 在 shadow 模式也检查 Mini 回执。逐源对比（§6.1 依据）不做常驻脚本，5 晚后由 MINI-WEBDEV 一次性出报告。
+- 用户同意为办法 2 再送 Codex 审 1 轮（本件第 4 轮，用户当面同意）。部署（EC2 拉代码）须用户当次同意，由 ec2-health 操作；不加新 cron。
+
+## v1.0 办法 2：liveness audit 在影子期也看 Mini 回执
+
+**目标**：影子期 Mini 停了、Air 停了、任务没跑或出错，用户在第二天早上前收到邮件（复用现有通道：`gmia-liveness-audit` 北京 05:02，有问题才发，同一问题 REMIND_DAYS 内不重发）。
+
+**改动（只改 `scripts/gmia_liveness_audit.py`，约十几行，加测试）**：
+1. `check_handoff`：模式为 `shadow` 时不再直接返回空，改为：读 `purpose=shadow` 且 `epoch`=当前的回执，用现有 `receipt_problems(receipts, now, since=enable.changed_at)` 判（规则与 live 完全一样：日任务 1.5 天内无回执 → STALE；最新回执 exit≠0 或超时 → BAIL；首次到期加 3 小时宽限）。告警名前缀用 `mini(shadow):<task>`，与 live 的 `mini:<task>` 分开计提醒。
+2. 不查缺批次（`nights.json` 只在 live 记）；不改 live 分支；不改 `receipt_is_current`（导入与周报仍只认 live）。
+3. 模式 `off`：照旧返回空。
+
+**验收（离线测试）**：
+- shadow 模式：本期 shadow 回执全部正常 → 无告警；某日任务最新回执 exit≠0 或 timed_out → BAIL；超过 1.5 天无回执 → STALE；切入 shadow 后首次到期前 → OK（不误报）；
+- live 期号或旧期号的回执不被 shadow 检查采用，反之亦然；
+- live 模式行为与改前一致（现有测试全过）；off 模式无输出。
+
+**已知限制**：
+- 任务完全没交回执，要到超过 1.5 天才报（第二天早上），与 live 同规则；回执交回但出错/超时当天 05:02 就报。
+- Stage 0（入口检查）、1b（补日期）失败不改变 fetch 的退出码，回执上看不出。
+- 批次被 EC2 拒收：由 `gmia-handoff-import` 退出 4 → EC2 cron-wrapper 即时告警覆盖，不在本改动内。
+
+---
+## 以下为 v0.1–v0.3（已停做，仅记录）
+
+### 原 §0 当前进度
 - 12-20 用户定：做影子期监测，写小任务书并入现有计划，交 Codex 审，无阻断即开发（MINI-WEBDEV 起草，分支 `feat/shadow-monitor`，基于 main bf1ca8c）。
 - v0.1 Codex 第 1 轮（sol high，803,755 tok）：需修改，阻断 9 条。v0.2 处理：多数按最小修法改口径；**砍掉自动判定 §6.1 四关**（sm1-09），日报只给每晚事实，四关由人看 5 晚日报判（处理表见 §8）。
 - v0.2 Codex 第 2 轮（sol medium，372,840 tok）：需修改，阻断 6 条，全为口径/字段名，v0.3 逐条按最小修法改（§8）。
