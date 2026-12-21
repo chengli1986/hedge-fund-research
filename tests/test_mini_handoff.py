@@ -742,3 +742,56 @@ def test_no_other_log_carries_a_job_labels_last_part(mini):
         theirs = [n for n in names if label in n and n != own
                   and not (label == "fetch" and n.startswith("gmia-fetch-"))]
         assert not theirs, (label, theirs)
+
+
+# ------------------------------------------------- reason line (user 12-21)
+
+def test_the_reason_comes_from_the_lines_that_say_what_failed(tmp_path):
+    """The jobs board shows `reason: ...` under a red job (jobs-board PR #21)."""
+    log = tmp_path / "ab.log"
+    log.write_text("=== compare (2026-12-21T07:20:07+08:00)\n"
+                   "  · fulcrum no hand-written counterpart\n"
+                   "  … cambridge-associates: error, re-running once\n"
+                   "  ✓ ark-invest hand-written 10 / template 10\n"
+                   "  ✗ cambridge-associates HTTPError: 403 Client Error: Forbidden for url: "
+                   "https://www.cambridgeassociates.com/insights/?a=1\n"
+                   "  ✓ wellington hand-written 10 / template 10\n", encoding="utf-8")
+    assert mh.reason_from_log(log).startswith("✗ cambridge-associates HTTPError: 403")
+    tests = tmp_path / "t.log"
+    tests.write_text("x.F.\nE       AssertionError: boom\n"
+                     "FAILED tests/test_x.py::test_y - AssertionError: boom\n"
+                     "1 failed, 8 passed in 3.1s\n", encoding="utf-8")
+    assert mh.reason_from_log(tests) == ("FAILED tests/test_x.py::test_y - AssertionError: boom; "
+                                         "1 failed, 8 passed in 3.1s")
+    stamped = tmp_path / "f.log"
+    stamped.write_text("2026-12-20 12:45:35,174 [ERROR] Failed to fetch x: 403\n", encoding="utf-8")
+    assert mh.reason_from_log(stamped) == "Failed to fetch x: 403"
+    assert mh.reason_from_log(tmp_path / "missing.log") == ""
+
+
+def test_the_reason_line_is_short_and_has_no_query_strings():
+    mh._REASONS.clear()
+    mh.note_reason("✗ x 403 for url: https://a.example/p?token=abc def")
+    assert mh.reason_line(1) == "✗ x 403 for url: a.example def"
+    mh.note_reason("y" * 300)
+    assert len(mh.reason_line(1)) <= mh.REASON_MAX
+    mh._REASONS.clear()
+    assert mh.reason_line(4) == "exit 4, no cause recorded"
+
+
+def test_a_failed_fetch_names_the_stage(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base, day="20261221")
+    _plan(plan, new=[_new_row()], ok=[A], stage2_rc=1)
+    mh._REASONS.clear()
+    assert mh.cmd_fetch(mroot, ch) == mh.RC_STAGE
+    assert mh.reason_line(mh.RC_STAGE).startswith("stage2 exit 1")
+
+
+def test_main_writes_the_reason_after_the_exit(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("GMIA_MINI_ROOT", str(tmp_path / "m"))
+    monkeypatch.delenv("GMIA_EC2", raising=False)
+    monkeypatch.delenv("GMIA_SSH_KEY", raising=False)
+    assert mh.main(["push"]) == mh.RC_CONFIG
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert last.endswith("reason: GMIA_EC2 and GMIA_SSH_KEY must be set")

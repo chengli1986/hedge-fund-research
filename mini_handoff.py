@@ -92,6 +92,45 @@ def log(msg: str) -> None:
     print(f"[{hc.now_iso()}] {msg}", flush=True)
 
 
+# Why a run failed, in one line after the exit line ("reason: ..."): the jobs
+# board shows it under a red job (jobs-board PR #21; user 12-21).
+_REASONS: list[str] = []
+REASON_MAX = 100
+_REASON_LINE = re.compile(r"^\s*(✗|FAILED |E\s{2,}|\S*(Error|Exception)\b)|\[ERROR\]|\b\d+ failed\b")
+_STAMP = re.compile(r"^(\[[^\]]*\]\s*|\d{4}-\d\d-\d\d[ T][\d:,.]+\s*)+")
+
+
+def note_reason(text: str) -> None:
+    text = " ".join(str(text).split())
+    if text and text not in _REASONS:
+        _REASONS.append(text)
+
+
+def reason_from_log(path: Path, limit: int = 2) -> str:
+    """The last lines in a stage log that say what went wrong."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 256 * 1024))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    picked: list[str] = []
+    for line in reversed(lines):  # the end of the log is nearest the failure
+        if _REASON_LINE.search(line):
+            line = " ".join(_STAMP.sub("", line.strip()).split())
+            if line and line not in picked:
+                picked.append(line)
+            if len(picked) >= limit:
+                break
+    return "; ".join(reversed(picked))
+
+
+def reason_line(rc: int) -> str:
+    text = "; ".join(_REASONS) or f"exit {rc}, no cause recorded"
+    text = re.sub(r"https?://([^/\s?#]+)\S*", r"\1", text)  # a URL shows as its host only
+    return text if len(text) <= REASON_MAX else text[:REASON_MAX - 1] + "…"
+
+
 def utc_run_id(now: datetime | None = None) -> str:
     return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -969,6 +1008,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
             sid, snap, manifest = fetch_snapshot(ch, root)
         except (HandoffError, ValueError) as exc:
             log(f"no snapshot: {exc}")
+            note_reason(f"no snapshot from EC2: {exc}")
             local = latest_local_snapshot(root)
             manifest = local[2] if local else None
             raise _Done(RC_NO_SNAPSHOT) from None
@@ -977,6 +1017,7 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
             # One run per snapshot: batch ids are per snapshot, and EC2 did not
             # export tonight (it alerts on that itself).
             log(f"snapshot {sid} was already fetched by an earlier run; not run twice")
+            note_reason(f"EC2 exported no new snapshot (only {sid}, already fetched)")
             raise _Done(RC_NO_SNAPSHOT)
         sync_mirror(ch, root, snap)
         sha = code_sha(root)
@@ -1026,19 +1067,25 @@ def cmd_fetch(root: Path, ch, budget_min: float = FETCH_BUDGET_MIN, py: str = sy
         _set_run(run, status="failed" if failed else "built", batch=path.name if path else None)
         if failed:
             rc = RC_STAGE
+            bad = [f"{k} exit {v}" for k, v in stages.items() if v not in (0, SKIPPED)]
+            note_reason(", ".join(bad + (["deadline"] if timed_out else [])))
+            note_reason(reason_from_log(logp))
         tonight = path
     except _Done as d:
         rc = d.rc
     except HandoffError as exc:
         log(f"fetch: {exc}")
+        note_reason(str(exc))
         rc = RC_CONFIG
     except Exception as exc:  # noqa: BLE001 -- the receipt must still go out
         log(f"fetch: {type(exc).__name__}: {exc}")
+        note_reason(f"{type(exc).__name__}: {exc}")
         rc = RC_STAGE
     purpose, epoch = _purpose_epoch(manifest)
     write_report(root, "gmia-fetch", run_id, started_at, rc, timed_out, sha, purpose, epoch, {})
     if not push_all(ch, root, first=tonight) and rc == RC_OK:
         rc = RC_PUSH
+        note_reason("the batch or receipt did not reach EC2")
     return rc
 
 
@@ -1075,22 +1122,29 @@ def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_conte
         deadline = time.time() + TASK_TIMEOUT_S[task]
         env = {**stage_env(root, manifest["purpose"]), **(extra_env or {})}
         inherit_msci_pause(snap, env)
-        rc, timed_out = run_stage([py, *argv_for(code, out)], code, env, deadline,
-                                  root / "logs" / "tasks" / f"{task}-{run_id}.log")
+        task_log = root / "logs" / "tasks" / f"{task}-{run_id}.log"
+        rc, timed_out = run_stage([py, *argv_for(code, out)], code, env, deadline, task_log)
         attachments = attachments_for(code, out)
         if rc == 0 and not timed_out and attachments is None:
             rc = RC_NO_OUTPUT
+            note_reason("finished without writing its output file")
+        if timed_out:
+            note_reason(f"timed out after {TASK_TIMEOUT_S[task]}s")
+        if rc not in (0, RC_NO_OUTPUT):
+            note_reason(reason_from_log(task_log))
         report_dir = write_report(root, task, run_id, started_at, rc, timed_out, sha,
                                   *_purpose_epoch(manifest), attachments or {})
         log(f"{task}: exit {rc}; receipt {report_dir.name}")
     except Exception as exc:  # noqa: BLE001 -- HandoffError or a crash: the receipt still goes out
         log(f"{task}: {type(exc).__name__}: {exc}")
+        note_reason(str(exc) if isinstance(exc, HandoffError) else f"{type(exc).__name__}: {exc}")
         rc = RC_CONFIG if isinstance(exc, HandoffError) else RC_STAGE
         write_report(root, task, run_id, started_at, rc, False, sha, *_purpose_epoch(manifest), {})
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if not push_all(ch, root) and rc == RC_OK:
         rc = RC_PUSH
+        note_reason("the receipt did not reach EC2")
     return rc
 
 
@@ -1169,6 +1223,14 @@ COMMANDS = ("fetch", "nightly-test", "health", "content-audit", "ab-gate", "push
 
 
 def main(argv: list[str] | None = None) -> int:
+    _REASONS.clear()
+    rc = _main(argv)
+    if rc != RC_OK:
+        log(f"reason: {reason_line(rc)}")
+    return rc
+
+
+def _main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=COMMANDS)
     ap.add_argument("--accept", nargs="+", metavar="ID", help="content-audit: accept these baselines")
@@ -1182,6 +1244,7 @@ def main(argv: list[str] | None = None) -> int:
         ch = channel_from_env()
     except HandoffError as exc:
         log(str(exc))
+        note_reason(str(exc))
         return RC_CONFIG
     lock = root / "state" / f"{args.command}.lock"
     try:
@@ -1196,9 +1259,13 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_content_audit(root, ch, args.accept)
             if args.command == "ab-gate":
                 return cmd_ab_gate(root, ch)
-            return RC_OK if push_all(ch, root) else RC_PUSH
+            if push_all(ch, root):
+                return RC_OK
+            note_reason("reports did not reach EC2")
+            return RC_PUSH
     except TimeoutError:
         log(f"{args.command} is already running; not started twice")
+        note_reason("an earlier run still holds the lock")
         return RC_CONFIG
 
 

@@ -68,6 +68,12 @@ name contains the last part of the job's label. `fetch` is a substring of
 task logs go to `logs/tasks/`: no file in `logs/` other than the fetch job's own
 contains "fetch" (a fetch that did not run must not look alive).
 
+A run that exits non-zero ends its launchd log with one `reason: ...` line
+(at most 100 characters, a URL cut to its host), which the board shows under a
+red job (jobs-board PR #21; user 12-21): the failed stage or a receipt that did
+not reach EC2, plus the last lines of the stage log that say what went wrong
+(`✗`, `FAILED`, `[ERROR]`, an exception, pytest's "N failed").
+
 ## Working tree (`~/gmia-mini`)
 
 `snapshots/` verified EC2 snapshots · `content-mirror/` EC2's content/ ·
