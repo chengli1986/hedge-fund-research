@@ -16144,6 +16144,22 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-21": {
+          "accessible": true,
+          "article_count": 6,
+          "date_count": 6,
+          "newest_date": "2026-12-17",
+          "article_urls": [
+            "https://www.tcw.com/insights/2026/2026-12-17-ecb-flash",
+            "https://www.tcw.com/insights/2026/2026-12-14-the-ai-capex-cycle",
+            "https://www.tcw.com/insights/2026/2026-12-09-fed-flash",
+            "https://www.tcw.com/insights/2026/2026-12--07-tcw-steel-city-epic-piping-llc",
+            "https://www.tcw.com/insights/2026/2026-12-03-falling-ai-prices-good-for-trade",
+            "https://www.tcw.com/insights/2026/2026-11-21-abf-watersgetchoppy"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -16202,6 +16218,33 @@
           "js_only_checked": 2,
           "day": 2,
           "date": "2026-12-20"
+        },
+        {
+          "sampled": 2,
+          "articles": [
+            {
+              "url": "https://www.tcw.com/insights/2026/2026-12-17-ecb-flash",
+              "relevance": 0.9,
+              "depth": 0.2,
+              "extractable": 0.3,
+              "overall": 0.5,
+              "notes": "Fed rate hike announcement summary; extremely brief teaser with minimal analysis or data"
+            },
+            {
+              "url": "https://www.tcw.com/insights/2026/2026-12-09-fed-flash",
+              "relevance": 0.95,
+              "depth": 0.8,
+              "extractable": 0.7,
+              "overall": 0.84,
+              "notes": "Substantive macro analysis of Fed policy, inflation drivers, and AI infrastructure risks with portfolio positioning recommendations; text truncated at end"
+            }
+          ],
+          "avg_score": 0.67,
+          "error": null,
+          "js_only_count": 2,
+          "js_only_checked": 2,
+          "day": 3,
+          "date": "2026-12-21"
         }
       ]
     },
@@ -16217,6 +16260,26 @@
       "end_date": null,
       "daily_checks": {
         "2026-12-20": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-11-18",
+          "article_urls": [
+            "https://quantica-capital.com/en/publication/qi-2026Q4",
+            "https://quantica-capital.com/en/publication/qi-2026Q3",
+            "https://quantica-capital.com/en/publication/qi-2026Q2",
+            "https://quantica-capital.com/en/publication/qi-2026Q1",
+            "https://quantica-capital.com/en/publication/qi-2025Q4",
+            "https://quantica-capital.com/en/publication/qi-2025Q3",
+            "https://quantica-capital.com/en/publication/qi-2025Q2",
+            "https://quantica-capital.com/en/publication/qi-2025Q1",
+            "https://quantica-capital.com/en/publication/qi-2024Q4",
+            "https://quantica-capital.com/en/publication/qi-2024Q3"
+          ],
+          "error": null,
+          "fetcher_used": true
+        },
+        "2026-12-21": {
           "accessible": true,
           "article_count": 10,
           "date_count": 10,
@@ -16274,9 +16337,44 @@
           "js_only_checked": 0,
           "day": 1,
           "date": "2026-12-20"
+        },
+        {
+          "sampled": 3,
+          "articles": [
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2026Q1",
+              "relevance": 0.95,
+              "depth": 0.85,
+              "extractable": 0.95,
+              "overall": 0.91,
+              "notes": "Portfolio diversification research comparing liquid alternatives and traditional assets; analyzes trade-offs between downside protection and returns using portable alpha overlays."
+            },
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2025Q4",
+              "relevance": 0.95,
+              "depth": 0.9,
+              "extractable": 0.95,
+              "overall": 0.93,
+              "notes": "Systematic analysis of trend-following CTA performance dispersion driven by model speed; empirical evaluation of lookback windows and regime-dependent performance across asset classes."
+            },
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2025Q3",
+              "relevance": 0.95,
+              "depth": 0.88,
+              "extractable": 0.9,
+              "overall": 0.912,
+              "notes": "Quantitative comparison of alternative vs. traditional markets trend-following CTAs; analyzes performance drivers, Sharpe ratios, correlations, and implementation costs over 2015-2025."
+            }
+          ],
+          "avg_score": 0.917,
+          "error": null,
+          "js_only_count": 0,
+          "js_only_checked": 0,
+          "day": 2,
+          "date": "2026-12-21"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-20"
+  "last_summary_sent_date": "2026-12-21"
 }
