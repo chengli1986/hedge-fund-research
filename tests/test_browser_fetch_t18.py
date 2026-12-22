@@ -110,6 +110,38 @@ def test_a_download_with_no_response_of_its_own_is_not_given_made_up_headers():
     assert bf._pair([], "https://partnersgroup.com/a.pdf") is None
 
 
+class _Doc:
+    """A main-document response whose body() may see the page move on."""
+    def __init__(self, url, body, on_read=None):
+        self.url, self._body, self._on_read = url, body, on_read
+
+    def body(self):
+        if self._on_read:
+            self._on_read()
+        return self._body
+
+
+def test_the_document_read_is_the_last_one_even_if_the_page_moves_on_while_reading():
+    """T18-04: a 200 challenge clearing during the read must not hand on its body."""
+    final = _Doc("https://rothschildandco.com/insights", b"<title>Insights</title>")
+    docs = []
+    docs.append(_Doc("https://rothschildandco.com/insights",
+                     b"<title>Just a moment...</title>", on_read=lambda: docs.append(final)))
+    resp, body = bf._final_document(docs)
+    assert resp is final and body == b"<title>Insights</title>"
+
+
+@pytest.mark.parametrize("body,blocked", [
+    (b"<html><head><title>Just a moment...</title>", "Just a moment..."),
+    (b"<HTML><TITLE> Access Denied </TITLE>", "Access Denied"),
+    (b"<html><head><title>Insights | Rothschild</title>", ""),
+    (b"%PDF-1.4 ...", ""),
+])
+def test_a_block_page_is_judged_by_the_document_handed_on(body, blocked):
+    """T18-04: the verdict comes from the very bytes returned, not the page's later title."""
+    assert bf._block_title(body) == blocked
+
+
 # ------------------------------------------------------------------ the request guard
 
 class _Fake:
@@ -166,6 +198,16 @@ def test_a_one_shot_params_iterator_reaches_an_unlisted_site_intact(guarded):
     with pytest.raises(RuntimeError, match="plain send"):
         requests.get("https://www.pimco.com/x", params=iter([("a", "1")]))
     assert sent == ["https://www.pimco.com/x?a=1"] and fake.urls == []
+
+
+def test_a_bytes_url_is_routed_like_a_str_url(guarded):
+    """T18-05: requests accepts a bytes URL; routing must too."""
+    fake, sent = guarded
+    requests.get(b"https://doubleline.com/markets-insights/")
+    assert fake.urls == ["https://doubleline.com/markets-insights/"]
+    with pytest.raises(RuntimeError, match="plain send"):
+        requests.get(b"https://www.pimco.com/x")
+    assert sent == ["https://www.pimco.com/x"]
 
 
 def test_other_sites_and_other_methods_stay_plain_requests(guarded):

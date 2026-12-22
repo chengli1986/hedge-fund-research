@@ -173,11 +173,28 @@ def _pair(responses: list, download_url: str):
     return None
 
 
-def _title(page) -> str:
-    try:
-        return (page.title() or "").strip()
-    except Exception:
+def _final_document(responses: list, rounds: int = 3):
+    """(response, body) of the last main document, read until no newer one
+    arrived during the read (a challenge may clear mid-read, T18-04)."""
+    resp = responses[-1]
+    body = resp.body()
+    for _ in range(rounds):
+        if responses[-1] is resp:
+            break
+        resp = responses[-1]
+        body = resp.body()
+    return resp, body
+
+
+def _block_title(body: bytes) -> str:
+    """The title of `body` when it is a challenge or denial page, else ""."""
+    import html
+    import re
+    m = re.search(rb"<title[^>]*>(.*?)</title", body[:65536], re.I | re.S)
+    if not m:
         return ""
+    title = html.unescape(m.group(1).decode("utf-8", "replace")).strip()
+    return title if any(t in title.lower() for t in _BLOCK_TITLES) else ""
 
 
 def _is_challenge(page) -> bool:
@@ -228,15 +245,14 @@ def _child(url: str, out_dir: str, budget_s: float, challenge_wait_s: float) -> 
                 raise RuntimeError(f"download from {downloads[-1].url} has no response of its own")
             body = Path(downloads[-1].path()).read_bytes()
         elif responses:
-            resp = responses[-1]
-            body = resp.body()
+            resp, body = _final_document(responses)
         else:
             raise RuntimeError(f"no main document for {url}")
         meta = {"status": resp.status, "reason": resp.status_text, "url": resp.url,
                 "headers": [[h["name"], h["value"]] for h in resp.headers_array()]}
-        title = "" if downloads else _title(page)
-        if any(t in title.lower() for t in _BLOCK_TITLES):
-            meta["block"] = title
+        blocked = "" if downloads else _block_title(body)
+        if blocked:
+            meta["block"] = blocked
         (Path(out_dir) / "body.bin").write_bytes(body)
         (Path(out_dir) / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         browser.close()

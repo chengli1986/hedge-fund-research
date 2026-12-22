@@ -126,7 +126,7 @@ def _install_request_guard() -> None:
             # T18 (§4.12): a listed site refuses python-requests; a default
             # Chromium in a child process fetches it instead.
             import gmia_browser_fetch
-            if gmia_browser_fetch.listed(url):
+            if gmia_browser_fetch.listed(url.decode("utf-8") if isinstance(url, bytes) else str(url)):
                 # Only now build the URL: params may be a one-shot iterator (T18-03).
                 full = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
                 log.info("  browser fetch (T18): %s", full)
