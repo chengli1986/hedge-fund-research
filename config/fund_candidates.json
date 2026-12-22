@@ -3116,9 +3116,8 @@
     "status": "promoted",
     "strategy_tags": [
       "quant",
-      "macro",
       "multi_asset",
-      "private_credit"
+      "fixed_income"
     ],
     "research_url": "https://resonanzcapital.com/insights?hsLang=en",
     "official_domain": "resonanzcapital.com",
@@ -3183,11 +3182,11 @@
     "screening_reason": "Insufficient article index signals",
     "fit_score": 1.0,
     "last_validated_at": "2026-08-01T09:00:17.073355+08:00",
-    "last_deep_analyzed_at": "2026-11-16T01:03:47Z",
+    "last_deep_analyzed_at": "2026-12-22T01:03:44.837701+00:00",
     "quality": "MEDIUM",
-    "quality_score": 0.7,
-    "topics": "quant, systematic, volatility, macro, private credit",
-    "notes": "Free data-driven pieces + monthly QIS review",
+    "quality_score": 0.72,
+    "topics": "hedge funds, quant, structured credit, multi_asset",
+    "notes": "Free HF factor/QIS research, fund-marketing adjacent",
     "synthesis_attempted_at": "2026-08-01T01:05:46.233161+00:00",
     "synthesis_outcome": "success",
     "added_at": "2026-07-31"
@@ -5660,11 +5659,11 @@
     "screening_reason": "Research index detected",
     "fit_score": 0.79,
     "last_validated_at": "2026-11-17T09:03:06.774978+08:00",
-    "last_deep_analyzed_at": "2026-11-17T01:03:44Z",
+    "last_deep_analyzed_at": "2026-12-22T01:03:44.837701+00:00",
     "quality": "MEDIUM",
-    "quality_score": 0.62,
-    "topics": "equity, growth, credit, AI",
-    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.75)",
+    "quality_score": 0.6,
+    "topics": "equity, growth, AI, leveraged credit",
+    "notes": "Free equity commentary, promotional, quarterly cadence",
     "synthesis_priority": true,
     "synthesis_priority_set_at": "2026-11-24T09:04:35.314436+08:00",
     "template_attempts": [
@@ -6912,5 +6911,124 @@
     "expected_hostname": "quantica-capital.com",
     "synthesis_attempted_at": "2026-12-19T18:00:25.217389+00:00",
     "synthesis_outcome": "success"
+  },
+  {
+    "id": "allianz-global-investors",
+    "name": "Allianz Global Investors",
+    "homepage_url": "https://www.allianzgi.com",
+    "source": "manual",
+    "status": "discovered",
+    "strategy_tags": [
+      "multi_asset",
+      "macro",
+      "equity"
+    ],
+    "research_url": "https://www.allianzgi.com/en/capability-landing/research",
+    "official_domain": "www.allianzgi.com",
+    "research_links": [
+      {
+        "url": "https://www.allianzgi.com/en/capability-landing/research",
+        "label": "Research",
+        "path": "en/capability-landing/research"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/outlook-and-commentary?Topics=House%20View%20%26%20Outlooks",
+        "label": "House View & Outlooks",
+        "path": "en/insights/outlook-and-commentary"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/outlook-and-commentary",
+        "label": "Market Insights",
+        "path": "en/insights/outlook-and-commentary"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/sustainability-blog",
+        "label": "Sustainability Now",
+        "path": "en/insights/sustainability-blog"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/two-minute-tech",
+        "label": "Two-minute Tech",
+        "path": "en/insights/two-minute-tech"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/the-china-briefing",
+        "label": "The China Briefing",
+        "path": "en/insights/the-china-briefing"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/the-india-briefing",
+        "label": "The India Briefing",
+        "path": "en/insights/the-india-briefing"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/allianz-global-investors-academy",
+        "label": "Allianz Global Investors Academy",
+        "path": "en/insights/allianz-global-investors-academy"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/outlook-2027",
+        "label": "Go to page DISCOVER MORE",
+        "path": "en/insights/outlook-2027"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/sustainable-investing-in-2027-five-themes-in-focus",
+        "label": "Go to page Discover more",
+        "path": "en/insights/sustainable-investing-in-2027-five-themes-in-focus"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/global-equity-compass-dec-2026",
+        "label": "Go to page Discover more",
+        "path": "en/insights/global-equity-compass-dec-2026"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/democrats-take-congress-but-sweeping-change-looks-unlikely",
+        "label": "Go to page Discover more",
+        "path": "en/insights/democrats-take-congress-but-sweeping-change-looks-unlikely"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/multi-asset-tactical-view-december-2026",
+        "label": "Go to page Discover more",
+        "path": "en/insights/multi-asset-tactical-view-december-2026"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/fixed-income-forward-december-2026",
+        "label": "Go to page Discover more",
+        "path": "en/insights/fixed-income-forward-december-2026"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/energy-transition-investing-in-the-enablers-of-change",
+        "label": "Go to page Discover more",
+        "path": "en/insights/energy-transition-investing-in-the-enablers-of-change"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/regenerative-agriculture-the-key-to-resilient-food-systems",
+        "label": "Regenerative agriculture – the key to resilient food systems?",
+        "path": "en/insights/regenerative-agriculture-the-key-to-resilient-food-systems"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/infrastructure-bridging-the-gap-between-ambition-and-reality",
+        "label": "Infrastructure: bridging the gap between ambition and reality",
+        "path": "en/insights/infrastructure-bridging-the-gap-between-ambition-and-reality"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/footprint-and-handprint-sustainability-impact",
+        "label": "Footprint and handprint: measuring both sides of a company’s impact",
+        "path": "en/insights/footprint-and-handprint-sustainability-impact"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/laying-the-foundations-for-cleaner-construction",
+        "label": "Laying the foundations for cleaner construction",
+        "path": "en/insights/laying-the-foundations-for-cleaner-construction"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/EU-deforestation-rules-take-root",
+        "label": "EU deforestation rules take root [blog]",
+        "path": "en/insights/EU-deforestation-rules-take-root"
+      }
+    ],
+    "status_since": "2026-12-22T09:03:24.453749+08:00",
+    "discovery_method": "discover_fund_sites",
+    "last_discovered_at": "2026-12-22T09:03:24.453723+08:00"
   }
 ]
