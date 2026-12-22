@@ -1228,3 +1228,44 @@ class TestBaillieGiffordTranscript:
         real = "<p>RN: " + "Vinted is a marketplace. " * 10 + "</p>"
         text = self._run(tmp_path, monkeypatch, self._page(real))
         assert text.count("RN: Vinted is a marketplace.") == 1
+
+
+class TestJpmamLayouts:
+    """J.P. Morgan AM serves two article templates side by side (checked live
+    2026-12-22). Older pages wrap the body in `.jpm-am-editorial-rich-text-field`;
+    newer ones (URL slug ends in a random suffix, e.g. ...-bsef74pql5/) use
+    `.tf-jpm-am-editorial-rich-text-field`, carry no <article> or <main>, and
+    so the whole-page fallback returned 0 chars -- two new articles saved
+    nothing on 2026-12-22 03:50 BJT. Both templates must hit the primary
+    selector.
+    """
+
+    BODY = "Consumer spending represents 68% of GDP, a figure that has remained steady. " * 6
+    DECOY = "Not FDIC insured. No bank guarantee. May lose value."
+
+    def _page(self, cls: str) -> str:
+        return (
+            "<html><body>"
+            f"<div class='disclaimer'><p>{self.DECOY}</p></div>"
+            f"<div class='{cls}'><div class='cmp-text'>"
+            f"<p>{self.BODY}</p><p>So what? For the stock market these days.</p>"
+            "</div></div>"
+            "</body></html>"
+        )
+
+    def test_new_tf_template_hits_primary(self, tmp_path, monkeypatch):
+        import fetch_content as fc
+        html = self._page("tf-jpm-am-editorial-rich-text-field tf-section tf-track-datalayer")
+        text, status, paths = _run_fetcher(fc._fetch_content_jpmam, html, tmp_path, monkeypatch)
+        assert status == "ok" and paths == ["primary"]
+        assert "Consumer spending represents 68% of GDP" in text
+        assert "So what?" in text
+        assert self.DECOY not in text
+
+    def test_old_template_still_hits_primary(self, tmp_path, monkeypatch):
+        import fetch_content as fc
+        html = self._page("jpm-am-editorial-rich-text-field section")
+        text, status, paths = _run_fetcher(fc._fetch_content_jpmam, html, tmp_path, monkeypatch)
+        assert status == "ok" and paths == ["primary"]
+        assert "Consumer spending represents 68% of GDP" in text
+        assert self.DECOY not in text
