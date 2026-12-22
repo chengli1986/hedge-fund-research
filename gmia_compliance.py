@@ -122,6 +122,14 @@ def _install_request_guard() -> None:
     defaults = default_headers()
 
     def request(self, method, url, *args, **kwargs):
+        if headful() and not args and str(method).upper() == "GET":
+            # T18 (§4.12): a listed site refuses python-requests; a default
+            # Chromium in a child process fetches it instead.
+            import gmia_browser_fetch
+            full = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
+            if gmia_browser_fetch.listed(full):
+                log.info("  browser fetch (T18): %s", full)
+                return gmia_browser_fetch.fetch(full)
         for k in list(self.headers):
             if _identity_header(k, self.headers[k], url):
                 if k in defaults:
