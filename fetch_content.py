@@ -1223,7 +1223,13 @@ def _fetch_content_jpmam(article: dict) -> Optional[tuple[Path, str]]:
         log.error("  JPMAM: fetch failed: %s", e)
         return None
 
-    text = _normalize_html(resp.text, ".jpm-am-editorial-rich-text-field p")
+    # Two templates live side by side (2026-12-22): older pages use
+    # .jpm-am-editorial-rich-text-field, newer ones prefix it with "tf-" and
+    # have no <article>/<main>, so a miss there saved 0 chars.
+    text = _normalize_html(
+        resp.text,
+        ".jpm-am-editorial-rich-text-field p, .tf-jpm-am-editorial-rich-text-field p",
+    )
 
     if not _check_min_content_length(text):
         log.warning("  JPMAM: extracted text too short (%d chars)", len(text))
