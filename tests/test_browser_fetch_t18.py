@@ -92,6 +92,24 @@ def test_text_decoding_follows_requests_rules():
     assert bare.encoding == requests.utils.get_encoding_from_headers(bare.headers)
 
 
+class _R:
+    def __init__(self, status, url):
+        self.status, self.url = status, url
+
+
+def test_a_download_pairs_with_the_response_for_its_own_url():
+    """T18-01: after a redirect the file is the last hop's, not the 302's."""
+    hop, final = _R(302, "https://partnersgroup.com/r"), _R(200, "https://partnersgroup.com/a.pdf")
+    assert bf._pair([hop, final], "https://partnersgroup.com/a.pdf") is final
+    assert bf._pair([final, hop], "https://partnersgroup.com/a.pdf") is final
+
+
+def test_a_download_with_no_response_of_its_own_is_not_given_made_up_headers():
+    """T18-01: no 200 / Content-Type invented from the bytes; the fetch fails."""
+    assert bf._pair([_R(302, "https://partnersgroup.com/r")], "https://partnersgroup.com/a.pdf") is None
+    assert bf._pair([], "https://partnersgroup.com/a.pdf") is None
+
+
 # ------------------------------------------------------------------ the request guard
 
 class _Fake:
@@ -140,6 +158,14 @@ def test_a_session_get_to_a_listed_site_goes_through_the_browser(guarded):
     fake, sent = guarded
     requests.Session().get("https://madisoninvestments.com/feed/")
     assert fake.urls == ["https://madisoninvestments.com/feed/"] and sent == []
+
+
+def test_a_one_shot_params_iterator_reaches_an_unlisted_site_intact(guarded):
+    """T18-03: deciding the route must not consume the caller's params."""
+    fake, sent = guarded
+    with pytest.raises(RuntimeError, match="plain send"):
+        requests.get("https://www.pimco.com/x", params=iter([("a", "1")]))
+    assert sent == ["https://www.pimco.com/x?a=1"] and fake.urls == []
 
 
 def test_other_sites_and_other_methods_stay_plain_requests(guarded):
@@ -270,6 +296,15 @@ class _H(http.server.BaseHTTPRequestHandler):
             body = (b"<html><head><title>Just a moment...</title></head><body>"
                     b"<script>setTimeout(function(){location.replace('/page')}, 800)</script></body></html>")
             self._send(403, "text/html", body)
+        elif self.path == "/redirect-attach":
+            self.send_response(302)
+            self.send_header("Location", "/attach.pdf")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif self.path == "/stuck200":
+            self._send(200, "text/html", b"<html><head><title>Just a moment...</title></head><body></body></html>")
+        elif self.path == "/denied200":
+            self._send(200, "text/html", b"<html><head><title>Access Denied</title></head><body></body></html>")
         elif self.path == "/stuck":
             self._send(403, "text/html", b"<html><head><title>Just a moment...</title></head><body></body></html>")
         elif self.path == "/slow":
@@ -323,6 +358,20 @@ def test_a_pdf_comes_back_as_the_file_with_its_content_type(server, real_child, 
     assert r.status_code == 200
     assert r.content == _PDF
     assert r.headers["Content-Type"] == "application/pdf"
+
+
+def test_a_pdf_download_after_a_redirect_carries_the_files_own_response(server, real_child):
+    r = bf.fetch(server + "/redirect-attach", timeout=60)
+    assert r.status_code == 200 and r.content == _PDF
+    assert r.headers["Content-Type"] == "application/pdf"
+    assert r.url == server + "/attach.pdf"
+
+
+@pytest.mark.parametrize("path", ["/stuck200", "/denied200"])
+def test_a_block_page_served_with_200_fails_instead_of_reaching_the_parser(server, real_child, path):
+    """T18-02: an uncleared challenge or a denial page is a failed fetch, not an empty listing."""
+    with pytest.raises(requests.exceptions.ConnectionError, match="(?i)block page.*HTTP 200"):
+        bf.fetch(server + path, timeout=60)
 
 
 def test_a_challenge_that_clears_itself_returns_the_final_page(server, real_child):

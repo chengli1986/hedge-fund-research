@@ -47,6 +47,8 @@ BROWSER_HOSTS = (
 FETCH_TIMEOUT_S = 60          # whole fetch: browser start, navigation, challenge, body
 CHALLENGE_WAIT_S = 20         # how long a challenge page may take to clear itself
 _CHALLENGE_TITLES = ("just a moment", "checking your browser", "please wait")
+# Pages that refuse rather than wait: not waited for, but never handed on as content.
+_BLOCK_TITLES = _CHALLENGE_TITLES + ("access denied", "attention required")
 
 
 def listed(url: str) -> bool:
@@ -150,10 +152,33 @@ def fetch(url: str, timeout: float = FETCH_TIMEOUT_S, *, _child_cmd: list[str] |
             raise requests.exceptions.ConnectionError(
                 f"browser fetch of {url} failed (exit {rc}): {' | '.join(tail)[:300]}")
         meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        if meta.get("block") and int(meta["status"]) < 400:
+            # An uncleared challenge or a denial page answered 200: a failed
+            # fetch, not an empty listing for the parser (T18-02).
+            raise requests.exceptions.ConnectionError(
+                f"browser fetch of {url}: block page {meta['block']!r} (HTTP {meta['status']})")
         return build_response(meta, body_p.read_bytes(), url)
 
 
 # ------------------------------------------------------------------ child side
+
+def _pair(responses: list, download_url: str):
+    """The main-frame response that delivered the downloaded file, or None.
+
+    Chromium reports the file's own response after any redirect hops; the
+    file is never given a 302's (or invented) status and headers."""
+    for resp in reversed(responses):
+        if resp.url == download_url:
+            return resp
+    return None
+
+
+def _title(page) -> str:
+    try:
+        return (page.title() or "").strip()
+    except Exception:
+        return ""
+
 
 def _is_challenge(page) -> bool:
     try:
@@ -171,7 +196,7 @@ def _child(url: str, out_dir: str, budget_s: float, challenge_wait_s: float) -> 
 
     t0 = time.monotonic()
     deadline = t0 + budget_s
-    main: dict = {}
+    responses: list = []
     downloads: list = []
     with sync_playwright() as p:
         browser = gmia_compliance.launch(p)
@@ -180,7 +205,7 @@ def _child(url: str, out_dir: str, budget_s: float, challenge_wait_s: float) -> 
         def on_response(resp):
             try:
                 if resp.request.is_navigation_request() and resp.frame == page.main_frame:
-                    main["resp"] = resp
+                    responses.append(resp)
             except Exception:
                 pass
 
@@ -191,25 +216,27 @@ def _child(url: str, out_dir: str, budget_s: float, challenge_wait_s: float) -> 
                       timeout=max(1000, int((deadline - time.monotonic()) * 1000)))
         except Exception:
             # A download ends the navigation with an error; that is the file.
-            if not downloads and "resp" not in main:
+            if not downloads and not responses:
                 raise
         wait_until = min(deadline, t0 + challenge_wait_s)
         while not downloads and _is_challenge(page) and time.monotonic() < wait_until:
             page.wait_for_timeout(500)
 
-        resp = main.get("resp")
         if downloads:
+            resp = _pair(responses, downloads[-1].url)
+            if resp is None:
+                raise RuntimeError(f"download from {downloads[-1].url} has no response of its own")
             body = Path(downloads[-1].path()).read_bytes()
-        elif resp is not None:
+        elif responses:
+            resp = responses[-1]
             body = resp.body()
         else:
             raise RuntimeError(f"no main document for {url}")
-        if resp is not None:
-            meta = {"status": resp.status, "reason": resp.status_text, "url": resp.url,
-                    "headers": [[h["name"], h["value"]] for h in resp.headers_array()]}
-        else:
-            ctype = "application/pdf" if body.startswith(b"%PDF") else "application/octet-stream"
-            meta = {"status": 200, "url": downloads[-1].url, "headers": [["Content-Type", ctype]]}
+        meta = {"status": resp.status, "reason": resp.status_text, "url": resp.url,
+                "headers": [[h["name"], h["value"]] for h in resp.headers_array()]}
+        title = "" if downloads else _title(page)
+        if any(t in title.lower() for t in _BLOCK_TITLES):
+            meta["block"] = title
         (Path(out_dir) / "body.bin").write_bytes(body)
         (Path(out_dir) / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         browser.close()
