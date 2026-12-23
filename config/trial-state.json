@@ -16176,6 +16176,22 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-23": {
+          "accessible": true,
+          "article_count": 6,
+          "date_count": 6,
+          "newest_date": "2026-12-17",
+          "article_urls": [
+            "https://www.tcw.com/insights/2026/2026-12-17-ecb-flash",
+            "https://www.tcw.com/insights/2026/2026-12-14-the-ai-capex-cycle",
+            "https://www.tcw.com/insights/2026/2026-12-09-fed-flash",
+            "https://www.tcw.com/insights/2026/2026-12--07-tcw-steel-city-epic-piping-llc",
+            "https://www.tcw.com/insights/2026/2026-12-03-falling-ai-prices-good-for-trade",
+            "https://www.tcw.com/insights/2026/2026-11-21-abf-watersgetchoppy"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
       "auto_decided": false,
@@ -16269,6 +16285,14 @@
           "error": "No new (un-sampled) article links available",
           "day": 4,
           "date": "2026-12-22"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No new (un-sampled) article links available",
+          "day": 5,
+          "date": "2026-12-23"
         }
       ]
     },
@@ -16324,6 +16348,26 @@
           "fetcher_used": true
         },
         "2026-12-22": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-11-18",
+          "article_urls": [
+            "https://quantica-capital.com/en/publication/qi-2026Q4",
+            "https://quantica-capital.com/en/publication/qi-2026Q3",
+            "https://quantica-capital.com/en/publication/qi-2026Q2",
+            "https://quantica-capital.com/en/publication/qi-2026Q1",
+            "https://quantica-capital.com/en/publication/qi-2025Q4",
+            "https://quantica-capital.com/en/publication/qi-2025Q3",
+            "https://quantica-capital.com/en/publication/qi-2025Q2",
+            "https://quantica-capital.com/en/publication/qi-2025Q1",
+            "https://quantica-capital.com/en/publication/qi-2024Q4",
+            "https://quantica-capital.com/en/publication/qi-2024Q3"
+          ],
+          "error": null,
+          "fetcher_used": true
+        },
+        "2026-12-23": {
           "accessible": true,
           "article_count": 10,
           "date_count": 10,
@@ -16451,9 +16495,28 @@
           "js_only_checked": 0,
           "day": 3,
           "date": "2026-12-22"
+        },
+        {
+          "sampled": 1,
+          "articles": [
+            {
+              "url": "https://quantica-capital.com/en/publication/qi-2024Q3",
+              "relevance": 0.95,
+              "depth": 0.85,
+              "extractable": 0.95,
+              "overall": 0.91,
+              "notes": "Portfolio allocation research analyzing optimal CTA weighting in high vs. low interest rate environments using 35-year historical correlation analysis"
+            }
+          ],
+          "avg_score": 0.91,
+          "error": null,
+          "js_only_count": 0,
+          "js_only_checked": 0,
+          "day": 4,
+          "date": "2026-12-23"
         }
       ]
     }
   ],
-  "last_summary_sent_date": "2026-12-22"
+  "last_summary_sent_date": "2026-12-23"
 }
