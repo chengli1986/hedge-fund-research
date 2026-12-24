@@ -17,9 +17,9 @@ sys.path.insert(0, str(REPO))
 import live_gate  # noqa: E402
 from live_fx import HEALTH, MAIN, World, blob_sha1, entry, registry_bytes  # noqa: E402
 
-PIN_SHA = "33194de587e41ad57cdd89de93c30980df421937"
+PIN_SHA = "e8306cdd58b42b9e330f4e6f5365bc45b16e945c"
 RECEIPT = Path("/home/ubuntu/.local/lib/livepub/receipts") / f"{PIN_SHA}.json"
-VENDOR = REPO / "tests" / "vendor" / "livepub-33194de5"
+VENDOR = REPO / "tests" / "vendor" / "livepub-e8306cdd"
 
 
 # ---------------------------------------------------------------- pin 与固定版本
