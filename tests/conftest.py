@@ -89,7 +89,7 @@ _atexit.register(_shutil.rmtree, GMIA_TEST_HANDOFF_ROOT, True)
 GMIA_TEST_LIVE_ROOT = os.path.realpath(_tempfile.mkdtemp(prefix="gmia-live-test-root-"))
 os.environ["PUBLISH_SH_TEST_ROOT"] = GMIA_TEST_LIVE_ROOT
 os.environ["GMIA_LIVE_TEST_LIVESTATE_DIR"] = str(
-    REPO_ROOT / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub")
+    REPO_ROOT / "tests" / "vendor" / "livepub-e8306cdd" / "tools" / "livepub")
 for _k in [k for k in os.environ if k.startswith("LIVEPAGES_")]:
     del os.environ[_k]
 _atexit.register(_shutil.rmtree, GMIA_TEST_LIVE_ROOT, True)

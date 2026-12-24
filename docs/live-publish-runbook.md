@@ -68,6 +68,6 @@ python3 publish.py --clear-orphans-live (--consent 说明 | --ticket <回退票T
 
 ## 5. 测试
 
-- 测试模式唯一开关＝`PUBLISH_SH_TEST_ROOT`（`tests/conftest.py` 每个会话新建一个临时根并设好）；根下 `live/A`、`live/C`、`live/gmia-state`、`live/live-state/handover-tickets`，与 livepub 测试模式相同。读端用仓内 `tests/vendor/livepub-33194de5/`（与安装回执逐文件相同，`tests/test_live_gate.py` 钉住）。
+- 测试模式唯一开关＝`PUBLISH_SH_TEST_ROOT`（`tests/conftest.py` 每个会话新建一个临时根并设好）；根下 `live/A`、`live/C`、`live/gmia-state`、`live/live-state/handover-tickets`，与 livepub 测试模式相同。读端用仓内 `tests/vendor/livepub-e8306cdd/`（与安装回执逐文件相同，`tests/test_live_gate.py` 钉住）。
 - `tests/live_guard.py`：进程内审计钩子，测试写 `/var/www/overview`、`~/docs-site`、`~/.local/state`、`~/.local/lib/livepub` 一律抛错；会话首尾核 livepub 目录、A 的登记、生产票目录没变。
 - 故障注入（只在测试模式）：`GMIA_LIVE_TEST_FAULT=<点>:<errno>`、`GMIA_LIVE_TEST_KILL_AT=<点>`、`GMIA_LIVE_TEST_PAUSE_AT=<点>:<秒>`；生产模式出现即 2。

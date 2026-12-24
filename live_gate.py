@@ -27,7 +27,7 @@ from typing import Mapping
 BASE_DIR = Path(__file__).resolve().parent
 PROD_SITE_ROOT = Path("/var/www/overview")
 PIN_FILE = BASE_DIR / "livepub.pin"
-VENDORED_LIVEPUB_DIR = BASE_DIR / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub"
+VENDORED_LIVEPUB_DIR = BASE_DIR / "tests" / "vendor" / "livepub-e8306cdd" / "tools" / "livepub"
 PROD_UID = 1000
 OWNER = "hedge-fund-research"
 MAIN_PAGE = "hedge-fund-research.html"
@@ -36,7 +36,7 @@ GMIA_PAGES = (MAIN_PAGE, HEALTH_PAGE)
 # 生产模式下忽略（并打 WARN）的旧覆盖变量：设计 G-15「生产模式下忽略环境变量」、§6.1「只在测试模式下生效」
 IGNORED_IN_PROD = ("HEDGE_FUND_RESEARCH_SITE_ROOT", "HEDGE_FUND_RESEARCH_OUTPUT", "GMIA_PUBLISH_STATE_ROOT")
 # 发布目录里会进 sys.modules 的模块名；GMIA 自己的顶层模块不能与它们重名（测试钉住）
-RELEASE_MODULES = ("livepub", "archive", "fsutil", "livestate", "status_prune", "tickets", "install", "a_status")
+RELEASE_MODULES = ("livepub", "archive", "fsutil", "livestate", "status_prune", "tickets", "install", "classify", "a_status")
 _PIN_RE = re.compile(r"^/.+/releases/([0-9a-f]{40})/tools/livepub/livepub\.py$")
 
 
