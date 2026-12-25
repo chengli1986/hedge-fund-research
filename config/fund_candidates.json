@@ -358,7 +358,7 @@
     "is_publicly_accessible": true,
     "has_article_index": true,
     "fit_score": 0.97,
-    "notes": "Monthly-ish PE/VC insights; investor-only notice",
+    "notes": "Monthly-ish PE research, firm-promotional slant",
     "research_links": [
       {
         "url": "https://www.cambridgeassociates.com/insights/private-investments/",
@@ -467,10 +467,10 @@
       "article_signals": 1
     },
     "screening_reason": "Research index detected",
-    "last_deep_analyzed_at": "2026-11-18T01:03:56+00:00",
+    "last_deep_analyzed_at": "2026-12-25T01:03:33Z",
     "quality": "MEDIUM",
-    "quality_score": 0.65,
-    "topics": "private investments, PE/VC, portfolio construction",
+    "quality_score": 0.6,
+    "topics": "private investments, secondaries, PE/VC benchmarks",
     "strategy_tags": [
       "private_equity",
       "venture_capital",
@@ -5364,10 +5364,9 @@
     "source": "manual",
     "status": "promoted",
     "strategy_tags": [
-      "multi_asset",
-      "fixed_income",
+      "equity",
       "real_assets",
-      "esg_climate"
+      "multi_asset"
     ],
     "research_url": "https://www.fieracapital.com/en/insights/",
     "official_domain": "www.fieracapital.com",
@@ -5458,11 +5457,11 @@
     "screening_reason": "Research index detected",
     "fit_score": 0.8,
     "last_validated_at": "2026-11-12T09:03:07.629595+08:00",
-    "last_deep_analyzed_at": "2026-11-12T01:04:14Z",
+    "last_deep_analyzed_at": "2026-12-25T01:03:33Z",
     "quality": "MEDIUM",
     "quality_score": 0.6,
-    "topics": "market commentary, multi-asset, private markets, ESG",
-    "notes": "RECOMMEND: trial passed (6/7 days with articles, quality=0.58)",
+    "topics": "equities, public markets, infrastructure, real estate",
+    "notes": "Biweekly dated commentary; articles are abstract+PDF",
     "synthesis_priority": true,
     "synthesis_priority_set_at": "2026-11-18T09:04:14.326745+08:00",
     "template_attempts": [
