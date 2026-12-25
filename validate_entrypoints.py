@@ -15,6 +15,8 @@ from pathlib import Path
 
 import requests
 
+import gmia_compliance  # noqa: F401  request guard under GMIA_COMPLIANT=1 (§4.2)
+
 from entrypoint_scorer import score_domain, score_path, score_structure, score_gate, score_final
 
 BASE_DIR = Path(__file__).resolve().parent

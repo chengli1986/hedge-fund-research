@@ -69,6 +69,21 @@ _NO_FOLLOW_EVENTS = {"os.remove", "os.rmdir", "os.rename", "os.replace", "os.lin
                      "shutil.rmtree", "shutil.move"}
 
 
+def _fd_dir(fd: int) -> str | None:
+    """The directory an open fd names: /proc on Linux, F_GETPATH on macOS (the Mac Mini)."""
+    try:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    except OSError:
+        pass
+    try:
+        import fcntl
+        if hasattr(fcntl, "F_GETPATH"):
+            return os.fsdecode(fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0])
+    except OSError:
+        pass
+    return None
+
+
 def _hit(p, dir_fd=None, follow: bool = True) -> str | None:
     if isinstance(p, int) or p is None:
         return None
@@ -77,10 +92,10 @@ def _hit(p, dir_fd=None, follow: bool = True) -> str | None:
     except Exception:  # noqa: BLE001
         return None
     if isinstance(dir_fd, int) and dir_fd >= 0 and not os.path.isabs(s):
-        try:
-            s = os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), s)
-        except OSError:
+        base = _fd_dir(dir_fd)
+        if base is None:
             return f"<dir_fd {dir_fd}>/{s}"          # 解析不了：按受保护处理（宁拦）
+        s = os.path.join(base, s)
     a = os.path.abspath(s)
     cands = {a}
     try:

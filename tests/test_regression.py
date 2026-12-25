@@ -28,7 +28,15 @@ def all_sources():
     return _fetch_all_sources()
 
 class TestArticleCounts:
-    def test_man_group_count(self, all_sources):
+    def test_man_group_count(self, all_sources, request):
+        import gmia_compliance
+        if not gmia_compliance.attestation_approved("man-group"):
+            # Compliance mode does not answer Man Group's investor-role form
+            # until the user decides (TASKBOOK §4.2); the listing behind it is
+            # then expected to come back empty. Still run: a pass shows the
+            # form went away (review r1-03).
+            request.applymarker(pytest.mark.xfail(
+                reason="按底线停用：Man Group 投资者声明待用户定", strict=False))
         arts, _ = all_sources
         assert 3 <= len(arts.get("man-group", [])) <= 10
 

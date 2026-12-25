@@ -47,6 +47,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
 import failure_labels  # noqa: E402
+import gmia_compliance  # noqa: E402,F401  request guard under GMIA_COMPLIANT=1 (§4.2)
 
 BJT = timezone(timedelta(hours=8))
 DATA_FILE = BASE_DIR / "data" / "articles.jsonl"

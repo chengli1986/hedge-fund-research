@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlsplit, urlunsplit, urljoin, urlparse
 
+import gmia_compliance  # installs the request guard under GMIA_COMPLIANT=1 (§4.2)
 import jsonl_store
 import listing_templates
 import playwright_nav
@@ -497,7 +498,7 @@ def _man_group_attested_listing(url: str) -> BeautifulSoup:
     page = session.get(url, timeout=30)
     page.raise_for_status()
     form = BeautifulSoup(page.text, "html.parser").select_one(_MAN_GROUP_ATTESTATION_FORM)
-    if form is None:
+    if form is None or not gmia_compliance.attestation_allowed("man-group"):
         return BeautifulSoup(page.text, "html.parser")
     fields: dict[str, str] = {}
     for el in form.select("input[name], select[name]"):
@@ -684,13 +685,14 @@ def _get_playwright_page(
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(
+        browser = gmia_compliance.launch(p)
+        context = gmia_compliance.new_context(
+            browser,
             user_agent=HEADERS["User-Agent"],
             viewport={"width": 1440, "height": 900},
         )
         if init_script:
-            context.add_init_script(init_script)
+            gmia_compliance.add_init_script(context, init_script)
         page = context.new_page()
         # A never-settling site is slow, not broken: see playwright_nav.
         playwright_nav.goto_with_fallback(page, url, wait_until=wait_until, timeout=timeout)
@@ -2888,8 +2890,9 @@ def fetch_cohen_steers(source: dict) -> list[dict]:
     max_articles = source.get("max_articles", 10)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(
+        browser = gmia_compliance.launch(p)
+        ctx = gmia_compliance.new_context(
+            browser,
             user_agent=HEADERS["User-Agent"],
             viewport={"width": 1440, "height": 900},
         )
@@ -2991,8 +2994,9 @@ def fetch_principal_am(source: dict) -> list[dict]:
 
     raw_results = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        ctx = browser.new_context(
+        browser = gmia_compliance.launch(p)
+        ctx = gmia_compliance.new_context(
+            browser,
             user_agent=HEADERS["User-Agent"],
             viewport={"width": 1440, "height": 900},
         )
