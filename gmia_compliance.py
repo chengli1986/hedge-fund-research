@@ -43,9 +43,11 @@ APPROVED_REFERER_HOSTS = ("gmo.com",)
 
 # Investor-type attestations the code can answer on the user's behalf
 # (MetLife's `disclaimer` cookie, Man Group's role form, AQR's language
-# cookie). Not named in the 12-20 decision; until the user decides they are
-# off in compliance mode and the affected sources fail visibly.
-APPROVED_ATTESTATIONS: frozenset[str] = frozenset()
+# cookie). Not named in the 12-20 decision. 2026-12-25 the user approved Man
+# Group's (Americas / United States / Institutional Investor, the 2026-09-15
+# declaration EC2 already sends); the others stay off in compliance mode until
+# the user decides, and the affected sources fail visibly.
+APPROVED_ATTESTATIONS: frozenset[str] = frozenset({"man-group"})
 
 # new_context() keyword arguments that may pass in compliance mode: none of
 # them changes how the browser presents itself.

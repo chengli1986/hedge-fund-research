@@ -131,7 +131,14 @@ def test_on_headers_keep_only_functional_ones(on):
 def test_on_only_approved_cookies(on):
     assert gc.cookies({"GMO_region": "NorthAmerica", "culture": "en-us",
                        "disclaimer": "en-us/Institution", "shell#lang": "en"}) == {"GMO_region": "NorthAmerica"}
-    assert not gc.attestation_allowed("man-group")
+
+
+def test_on_only_man_group_attestation(on):
+    # 2026-12-25 the user approved Man Group's role form in compliance mode
+    # (the 2026-09-15 declaration EC2 already sends); MetLife's and AQR's wait.
+    assert gc.attestation_allowed("man-group") and gc.attestation_approved("man-group")
+    for name in ("metlife", "aqr", "unknown"):
+        assert not gc.attestation_allowed(name) and not gc.attestation_approved(name)
 
 
 _GUARD_PROBE = r"""
