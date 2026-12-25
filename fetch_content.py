@@ -1231,7 +1231,13 @@ def _fetch_content_jpmam(article: dict) -> Optional[tuple[Path, str]]:
         log.error("  JPMAM: fetch failed: %s", e)
         return None
 
-    text = _normalize_html(resp.text, ".jpm-am-editorial-rich-text-field p")
+    # Two templates live side by side (2026-12-22): older pages use
+    # .jpm-am-editorial-rich-text-field, newer ones prefix it with "tf-" and
+    # have no <article>/<main>, so a miss there saved 0 chars.
+    text = _normalize_html(
+        resp.text,
+        ".jpm-am-editorial-rich-text-field p, .tf-jpm-am-editorial-rich-text-field p",
+    )
 
     if not _check_min_content_length(text):
         log.warning("  JPMAM: extracted text too short (%d chars)", len(text))
@@ -3376,6 +3382,73 @@ def _fetch_content_aspect_capital(article: dict) -> Optional[tuple[Path, str]]:
     return (content_path, "ok")
 
 
+def _fetch_content_tcw(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch TCW insight body via Playwright.
+
+    The listing (tcw.com/insights, Article facet) is a Playwright card_list
+    template. Article pages are server-rendered, but the site sits behind a
+    bot wall: after ~25 plain requests in a few minutes it answered 200 with
+    a "Pardon Our Interruption" page while the browser still got through
+    (2026-12-25), so the body is read in a browser too. The body sits in
+    one or more ``div.prose`` blocks (``section.article-rte`` lead plus
+    ``div.rich-text.prose`` sections); html.parser nests them inconsistently,
+    so only outermost ``div.prose`` blocks are kept to avoid doubling text.
+    The ~1.4k-char legal disclaimer (``section.footnote`` /
+    ``section.disclaimers-list``) is dropped (measured 2026-12-25).
+    """
+    from playwright.sync_api import sync_playwright
+
+    url = article["url"]
+    log.info("  TCW: fetching article page %s", url)
+    try:
+        with sync_playwright() as p:
+            browser = gmia_compliance.launch(p)
+            context = gmia_compliance.new_context(
+                browser,
+                user_agent=HEADERS["User-Agent"],
+                viewport={"width": 1440, "height": 900},
+            )
+            page = context.new_page()
+            playwright_nav.goto_with_fallback(page, url, wait_until="domcontentloaded", timeout=30000)
+            try:
+                page.wait_for_selector("div.prose", timeout=15000)
+            except Exception:
+                pass  # judged below: no div.prose -> too short
+            html = _page_html(page)
+            browser.close()
+    except Exception as e:
+        log.error("  TCW: Playwright fetch failed: %s", e)
+        return None
+    # _page_html already checked the shared Cloudflare patterns; TCW's wall
+    # is Imperva-style ("Pardon Our Interruption"), which they do not cover.
+    if "Pardon Our Interruption" in html[:5000]:
+        log.warning("  TCW: bot-protection page instead of the article: %s", url)
+        note_failure_hint("blocked_by_bot_protection",
+                          "TCW served 'Pardon Our Interruption' instead of the article")
+        return None
+
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.select(
+        "section.footnote, section.disclaimers-list, script, style, nav, "
+        "footer, header, aside, form, button"
+    ):
+        tag.decompose()
+    blocks = [
+        d for d in soup.select("div.prose")
+        if d.find_parent("div", class_="prose") is None
+    ]
+    parts = [_normalize_html(str(d), "p, li, h2, h3, h4") for d in blocks]
+    text = "\n\n".join(p for p in parts if p)
+    if not _check_min_content_length(text, 500):
+        log.warning("  TCW: extracted text too short (%d chars)", len(text))
+        return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  TCW: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3439,6 +3512,7 @@ CONTENT_FETCHERS = {
     "sculptor-capital": _fetch_content_sculptor_capital,
     "calamos-investments": _fetch_content_calamos_investments,
     "aspect-capital": _fetch_content_aspect_capital,
+    "tcw": _fetch_content_tcw,
 }
 
 

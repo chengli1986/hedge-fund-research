@@ -102,6 +102,7 @@ BADGE_COLORS: dict[str, str] = {
     "sculptor-capital": "#0000f8",          # Sculptor electric blue (grid search with all 59 existing, contrast 4.5-9: min RGB dist 49.3 — 49.3 to Crescat, 67.9 to RBC BlueBay, 82.9 to MSCI; WCAG AA 8.9:1 on white)
     "calamos-investments": "#e80048",       # Calamos crimson (grid search with all 60 existing, contrast 4.5-9: min RGB dist 48.8 — 48.8 to #c2185b Research Affiliates, 54.3 to #e01818, 80.4 to #e00098 CFM; WCAG AA 4.64:1 on white)
     "aspect-capital": "#d020b8",            # Aspect fuchsia (grid search with all 61 existing, contrast 4.5-9, HLS saturation <=0.85 and lightness >=0.25: min RGB dist 48.0 — 48.0 to #e00098 CFM, 49.7 to #a31fa3 Loomis, 51.2 to #c018e8 Fulcrum; WCAG AA 4.58:1 on white)
+    "tcw": "#306080",                       # TCW slate blue (grid search with all 62 existing, contrast 4.5-9, HLS saturation <=0.85 and lightness >=0.25: min RGB dist 47.6 — 47.6 to #4a6fa5 GSAM, 48.0 to #508070 DoubleLine, 48.4 to #00607a T. Rowe; WCAG AA 6.75:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -549,6 +550,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "伦敦系统化投资管理公司，1997 年由 Anthony Todd、Martin Lueck 等前 AHL 成员创立，管理资产约 $10B。以多元化趋势跟踪（CTA）计划著称，另有非趋势、多策略、另类市场与动态商品等量化策略，覆盖全球期货与外汇市场。",
         "notable_en": "Flagship Aspect Diversified Programme has traded since 1998; its Insight Series papers (Trend Following: Why? / How?, Principles of Trend Following) argue the structural case for trend as crisis alpha.",
         "notable_zh": "旗舰 Aspect Diversified Programme 自 1998 年运行至今；Insight 系列论文（《Trend Following: Why? / How?》《Principles of Trend Following》）系统论证趋势跟踪作为危机阿尔法的结构性依据。",
+    },
+    "tcw": {
+        "founded": "1971", "aum": "~$200B", "hq": "Los Angeles, USA",
+        "type_en": "Asset Manager (Fixed Income / Private Credit)", "type_zh": "资产管理（固定收益 / 私募信贷）",
+        "desc_zh": "总部位于洛杉矶的全球资产管理公司，1971 年由 Robert Day 创立，管理资产约 $200B。以主动型固定收益见长（核心/核心增强债券、证券化与抵押贷款信贷），另有资产支持融资（ABF）、私募信贷与股票策略。",
+        "notable_en": "Publishes same-day Fed Flash / ECB Flash notes on central-bank decisions, plus research on asset-backed finance and on how the AI capex cycle is financed across credit markets.",
+        "notable_zh": "央行议息当天发布 Fed Flash / ECB Flash 速评，另有资产支持融资（ABF）研究，以及 AI 资本开支周期在各类信贷市场如何融资的分析。",
     },
 }
 

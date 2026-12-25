@@ -95,7 +95,7 @@ def _daily_real_gate(tmp_path, pin_text: str | None, *, test_mode: bool) -> tupl
     env["HOME"] = str(home)
     if test_mode:
         env["PUBLISH_SH_TEST_ROOT"] = str(tmp_path / "tr")
-        env["GMIA_LIVE_TEST_LIVESTATE_DIR"] = str(REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub")
+        env["GMIA_LIVE_TEST_LIVESTATE_DIR"] = str(REPO / "tests" / "vendor" / "livepub-e8306cdd" / "tools" / "livepub")
     p = subprocess.run(["bash", str(REPO / "run_pipeline.sh")], capture_output=True, text=True, env=env, timeout=120)
     return p.stdout + p.stderr, repo
 

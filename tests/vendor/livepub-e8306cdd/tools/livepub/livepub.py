@@ -38,6 +38,7 @@ if str(_HERE) not in sys.path:
 
 try:        # r1 M-15：安装副本缺件、语法坏 → 在进入 main/自检之前就按 2 退出（不是 Python 的 1）
     import archive  # noqa: E402
+    import classify  # noqa: E402
     import fsutil  # noqa: E402
     import livestate  # noqa: E402
     import status_prune  # noqa: E402
@@ -412,13 +413,34 @@ def _gate_baseline(ctx: Ctx, page: str) -> livestate.Registry:
 
 # ================================================================ 第 4 步：自动结案
 
+def _is_hex64(x: object) -> bool:
+    return isinstance(x, str) and livestate._HEX64.fullmatch(x) is not None
+
+
+def _is_sha40(x: object) -> bool:
+    return isinstance(x, str) and livestate.SHA_RE.fullmatch(x) is not None
+
+
 def try_auto_close(ctx: Ctx, sd: Path, page: str, p: Path) -> bool:
-    """只在第 4 步，只做结案、不写 C。条件全部成立才把日志标为 done（§2.5）。"""
+    """只在第 4 步，只做结案、不写 C。先完整校验、后写 done：条件全部成立才把日志标为 done（§2.5）。
+    任何一项不过（字段缺失、类型或格式不对、记录不是末条……）都返回 False（交给 resolve），不抛异常、不写 done
+    （Codex p2b-tb r4 BLOCKER／r5 BLOCKER 1）。"""
     try:
         log = read_log(p)
     except Exception:  # noqa: BLE001
         return False
-    if log.get("phase") != "record_ok" or p.name != f"{log.get('run_id')}.json":
+    if not isinstance(log, dict):
+        return False
+    if type(log.get("v")) is not int or log["v"] != 1 or log.get("page") != page:    # 日志自身绑定本页（cr-r1 BLOCKER）
+        return False
+    rid = log.get("run_id")
+    if not (isinstance(rid, str) and RUN_RE.fullmatch(rid)) or log.get("phase") != "record_ok" \
+            or p.name != f"{rid}.json":
+        return False
+    new = log.get("new")
+    if not (isinstance(new, dict) and _is_hex64(new.get("html")) and _is_hex64(new.get("gz"))):
+        return False
+    if not _is_sha40(log.get("registry_commit")):
         return False
     if (sd / "STOP").exists() or nonterminal_logs(sd, "resolve", frozenset({"done"})):
         return False
@@ -426,16 +448,25 @@ def try_auto_close(ctx: Ctx, sd: Path, page: str, p: Path) -> bool:
         recs = read_records(sd)
     except PendingError:
         return False
-    mine = [r for r in recs if _field(r, "run_id") == log["run_id"]]
-    if len(mine) != 1:
+    mine = [i for i, r in enumerate(recs) if _field(r, "run_id") == rid]
+    if len(mine) != 1 or mine[0] != len(recs) - 1:       # 本 RID 的记录须唯一且是末条
         return False
-    r = mine[0]
-    new = log["new"]
-    if (r.get("result"), r.get("html_sha256"), r.get("gz_sha256"), r.get("registry_commit")) != \
-            ("done", new["html"], new["gz"], log["registry_commit"]):
+    r = recs[-1]
+    if livestate.record_line_problem(r, page) is not None:   # 对象；v 为 int 且＝1；page＝本页；摘要格式（与第 4 步末行同判）
         return False
-    body, gz = c_pair(ctx, page)
+    if (r.get("result"), r.get("html_sha256"), r.get("gz_sha256")) != ("done", new["html"], new["gz"]):
+        return False
+    if not (_is_sha40(r.get("registry_commit")) and r.get("registry_commit") == log["registry_commit"]):
+        return False
+    try:                       # C 读回失败（EIO 等）→ 交给 resolve（6），不是「状态目录读不出」（cr-r1 MAJOR 1）
+        body, gz = c_pair(ctx, page)
+    except OSError:            # 只收 OSError；其他意外异常照旧 UNEXPECTED／5（cr-r2）
+        return False
     if not pair_matches(body, gz, new["html"], new["gz"]):
+        return False
+    try:                       # 写 done 前先序列化一次：深嵌套 → RecursionError 只在这里额外收（cr-r1 MAJOR 1／cr-r2）
+        fsutil.dumps(dict(log, phase="done", phase_at=fsutil.iso(fsutil.utc_now())))
+    except RecursionError:
         return False
     try:                       # 结案前重新 fsync 记录文件与 runs/（L-34）
         fd = os.open(sd / "records.jsonl", os.O_RDONLY | os.O_CLOEXEC)
@@ -1418,6 +1449,8 @@ def _parser() -> argparse.ArgumentParser:
     tk.add_argument("--follows", help="回退票：跟随一张已放行（released）的原票（与 --supersedes 二选一）")
     tk.add_argument("--no-cron", dest="no_cron", help="handover 票不给 cron 两摘要时必须写的理由（进 evidence）")
     tk.add_argument("--evidence", action="append", default=[])
+    tk.add_argument("--explain", action="store_true",
+                    help="needs：输出分类对象 {pages,class,h,t,x,p}（P3 设计增补 V0.5 §3），默认仍是页面数组")
     tk.add_argument("--wait", type=float, default=tickets.BARRIER_WAIT_S)
     return ap
 
@@ -1433,11 +1466,15 @@ def ticket_cmd(ctx: Ctx, a: argparse.Namespace, env: Mapping[str, str]) -> int:
         if miss:
             raise RefuseError(f"ticket {op} 缺参数 {miss}")
     need("a_path")
+    if a.explain and op != "needs":
+        raise RefuseError("--explain 只用于 ticket needs")
     if os.path.realpath(a.a_path) != os.path.realpath(R.registry_repo):
         raise RefuseError(f"--a {a.a_path} 与本次根的 A {R.registry_repo} 不是同一个目录（测试根遗留？）：拒绝")
     try:
         if op == "open":
             need("kind", "pages", "h", "t")
+            if a.kind == "p3":
+                raise RefuseError("P3 不用票（设计增补 2026-12-10）：新建 p3 票已拒；历史 p3 票只读兼容")
             res = []
             for x in a.approved_resolve:
                 page, action, ident = x.split(":", 2)
@@ -1480,7 +1517,11 @@ def ticket_cmd(ctx: Ctx, a: argparse.Namespace, env: Mapping[str, str]) -> int:
             out = [dict(t, op_lock_dir=str(tickets.ticket_dir(R))) for t in tickets.status(R, a.tid)]
         elif op == "needs":
             need("h", "t")
-            out = sorted(tickets.needs_ticket(tickets.Probes(R).a_git(), a.h, a.t))
+            try:
+                res = classify.classify_registry_change(tickets.Probes(R).a_git(), a.h, a.t)
+            except classify.ClassifyError as e:
+                raise RefuseError(f"H→T 登记变化分类停：{e}") from e
+            out = res.explain() if a.explain else list(res.pages)
         elif op == "check":
             need("tid", "opkind", "h", "t", "r")
             out = {"n": tickets.op_check(R, a.tid, op=a.opkind, h=a.h, t=a.t, r=a.r, req=a.req)}

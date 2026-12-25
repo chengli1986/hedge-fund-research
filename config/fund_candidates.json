@@ -358,7 +358,7 @@
     "is_publicly_accessible": true,
     "has_article_index": true,
     "fit_score": 0.97,
-    "notes": "Monthly-ish PE/VC insights; investor-only notice",
+    "notes": "Monthly-ish PE research, firm-promotional slant",
     "research_links": [
       {
         "url": "https://www.cambridgeassociates.com/insights/private-investments/",
@@ -467,10 +467,10 @@
       "article_signals": 1
     },
     "screening_reason": "Research index detected",
-    "last_deep_analyzed_at": "2026-11-18T01:03:56+00:00",
+    "last_deep_analyzed_at": "2026-12-25T01:03:33Z",
     "quality": "MEDIUM",
-    "quality_score": 0.65,
-    "topics": "private investments, PE/VC, portfolio construction",
+    "quality_score": 0.6,
+    "topics": "private investments, secondaries, PE/VC benchmarks",
     "strategy_tags": [
       "private_equity",
       "venture_capital",
@@ -1034,7 +1034,7 @@
     "rss_url": null,
     "official_domain": "www.blackrock.com",
     "discovery_method": "discover_fund_sites",
-    "notes": "Archive page lists no dated articles; stays watchlist",
+    "notes": "Macro house views, ~1-3/mo; archive page poor index",
     "research_links": [
       {
         "url": "https://www.blackrock.com/us/individual/insights/blackrock-investment-institute/weekly-commentary",
@@ -1120,14 +1120,13 @@
     "fit_score": 0.91,
     "last_validated_at": "2026-04-19T09:01:56.296708+08:00",
     "quality": "MEDIUM",
-    "quality_score": 0.48,
-    "topics": "macro, fixed income, equity, portfolio construction",
-    "last_deep_analyzed_at": "2026-11-17T01:03:44Z",
+    "quality_score": 0.6,
+    "topics": "macro, fixed income, AI, geopolitics",
+    "last_deep_analyzed_at": "2026-12-24T01:03:34Z",
     "strategy_tags": [
       "macro",
-      "multi_asset",
       "fixed_income",
-      "equity"
+      "multi_asset"
     ],
     "source": "manual",
     "inaccessible_reason": null,
@@ -1343,7 +1342,7 @@
     "quality": "MEDIUM",
     "quality_score": 0.62,
     "topics": "hedge funds, multi-asset, macro",
-    "last_deep_analyzed_at": "2026-11-14T01:03:44Z",
+    "last_deep_analyzed_at": "2026-12-21T01:03:35Z",
     "fit_score": 0.82,
     "strategy_tags": [
       "multi_asset",
@@ -1461,8 +1460,8 @@
     "quality": "MEDIUM",
     "quality_score": 0.55,
     "topics": "private credit, private equity, real assets, macro",
-    "notes": "~Weekly free insights; mix of podcasts/video/articles",
-    "last_deep_analyzed_at": "2026-11-16T01:03:47Z",
+    "notes": "2-3/wk free insights; mix of podcasts/video/articles",
+    "last_deep_analyzed_at": "2026-12-21T01:03:35Z",
     "research_url": "https://www.apollo.com/insights-news/insights",
     "official_domain": "www.apollo.com",
     "research_links": [
@@ -1578,7 +1577,7 @@
     ],
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-04-20T09:01:24.288350+08:00",
-    "last_deep_analyzed_at": "2026-11-16T01:03:47Z",
+    "last_deep_analyzed_at": "2026-12-21T01:03:35Z",
     "quality": "MEDIUM",
     "quality_score": 0.6,
     "topics": "infrastructure, credit, real assets, macro",
@@ -2724,7 +2723,7 @@
     "research_links": [],
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-06-25T09:00:40.632255+08:00",
-    "last_deep_analyzed_at": "2026-11-16T01:03:47Z",
+    "last_deep_analyzed_at": "2026-12-21T01:03:35Z",
     "quality": "MEDIUM",
     "quality_score": 0.6,
     "topics": "commodities, energy, natural resources, macro",
@@ -3116,9 +3115,8 @@
     "status": "promoted",
     "strategy_tags": [
       "quant",
-      "macro",
       "multi_asset",
-      "private_credit"
+      "fixed_income"
     ],
     "research_url": "https://resonanzcapital.com/insights?hsLang=en",
     "official_domain": "resonanzcapital.com",
@@ -3183,11 +3181,11 @@
     "screening_reason": "Insufficient article index signals",
     "fit_score": 1.0,
     "last_validated_at": "2026-08-01T09:00:17.073355+08:00",
-    "last_deep_analyzed_at": "2026-11-16T01:03:47Z",
+    "last_deep_analyzed_at": "2026-12-22T01:03:44.837701+00:00",
     "quality": "MEDIUM",
-    "quality_score": 0.7,
-    "topics": "quant, systematic, volatility, macro, private credit",
-    "notes": "Free data-driven pieces + monthly QIS review",
+    "quality_score": 0.72,
+    "topics": "hedge funds, quant, structured credit, multi_asset",
+    "notes": "Free HF factor/QIS research, fund-marketing adjacent",
     "synthesis_attempted_at": "2026-08-01T01:05:46.233161+00:00",
     "synthesis_outcome": "success",
     "added_at": "2026-07-31"
@@ -5366,10 +5364,9 @@
     "source": "manual",
     "status": "promoted",
     "strategy_tags": [
-      "multi_asset",
-      "fixed_income",
+      "equity",
       "real_assets",
-      "esg_climate"
+      "multi_asset"
     ],
     "research_url": "https://www.fieracapital.com/en/insights/",
     "official_domain": "www.fieracapital.com",
@@ -5460,11 +5457,11 @@
     "screening_reason": "Research index detected",
     "fit_score": 0.8,
     "last_validated_at": "2026-11-12T09:03:07.629595+08:00",
-    "last_deep_analyzed_at": "2026-11-12T01:04:14Z",
+    "last_deep_analyzed_at": "2026-12-25T01:03:33Z",
     "quality": "MEDIUM",
     "quality_score": 0.6,
-    "topics": "market commentary, multi-asset, private markets, ESG",
-    "notes": "RECOMMEND: trial passed (6/7 days with articles, quality=0.58)",
+    "topics": "equities, public markets, infrastructure, real estate",
+    "notes": "Biweekly dated commentary; articles are abstract+PDF",
     "synthesis_priority": true,
     "synthesis_priority_set_at": "2026-11-18T09:04:14.326745+08:00",
     "template_attempts": [
@@ -5660,11 +5657,11 @@
     "screening_reason": "Research index detected",
     "fit_score": 0.79,
     "last_validated_at": "2026-11-17T09:03:06.774978+08:00",
-    "last_deep_analyzed_at": "2026-11-17T01:03:44Z",
+    "last_deep_analyzed_at": "2026-12-22T01:03:44.837701+00:00",
     "quality": "MEDIUM",
-    "quality_score": 0.62,
-    "topics": "equity, growth, credit, AI",
-    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.75)",
+    "quality_score": 0.6,
+    "topics": "equity, growth, AI, leveraged credit",
+    "notes": "Free equity commentary, promotional, quarterly cadence",
     "synthesis_priority": true,
     "synthesis_priority_set_at": "2026-11-24T09:04:35.314436+08:00",
     "template_attempts": [
@@ -6657,7 +6654,7 @@
     "name": "TCW",
     "homepage_url": "https://www.tcw.com",
     "source": "manual",
-    "status": "visitable",
+    "status": "promoted",
     "strategy_tags": [
       "fixed_income",
       "private_credit",
@@ -6737,7 +6734,7 @@
         "path": "Insights/2026/2026-11-06-Bloomberg-Intelligence-Podcast-AUDIO"
       }
     ],
-    "status_since": "2026-12-18T09:06:01.923094+08:00",
+    "status_since": "2026-12-25T09:03:55.843218+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-13T09:04:18.080668+08:00",
     "added_at": "2026-12-13",
@@ -6760,7 +6757,7 @@
     "quality": "MEDIUM",
     "quality_score": 0.65,
     "topics": "rates, securitized credit, asset-backed finance, AI",
-    "notes": "RECOMMEND: ~weekly credit/rates research, free",
+    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.71)",
     "last_deep_analyzed_at": "2026-12-14T01:04:29Z",
     "template_attempts": [
       {
@@ -6813,7 +6810,10 @@
     "listing_url": "https://www.tcw.com/insights?facetName=format&facetValue=Article",
     "expected_hostname": "tcw.com",
     "synthesis_attempted_at": "2026-12-18T01:06:01.923072+00:00",
-    "synthesis_outcome": "success"
+    "synthesis_outcome": "success",
+    "requires_playwright": true,
+    "synthesis_priority": true,
+    "synthesis_priority_set_at": "2026-12-25T09:03:55.843249+08:00"
   },
   {
     "id": "quantica-capital",
@@ -6912,5 +6912,146 @@
     "expected_hostname": "quantica-capital.com",
     "synthesis_attempted_at": "2026-12-19T18:00:25.217389+00:00",
     "synthesis_outcome": "success"
+  },
+  {
+    "id": "allianz-global-investors",
+    "name": "Allianz Global Investors",
+    "homepage_url": "https://www.allianzgi.com",
+    "source": "manual",
+    "status": "watchlist",
+    "strategy_tags": [
+      "equity",
+      "multi_asset",
+      "macro"
+    ],
+    "research_url": "https://www.allianzgi.com/en/capability-landing/research",
+    "official_domain": "www.allianzgi.com",
+    "research_links": [
+      {
+        "url": "https://www.allianzgi.com/en/capability-landing/research",
+        "label": "Research",
+        "path": "en/capability-landing/research"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/outlook-and-commentary?Topics=House%20View%20%26%20Outlooks",
+        "label": "House View & Outlooks",
+        "path": "en/insights/outlook-and-commentary"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/outlook-and-commentary",
+        "label": "Market Insights",
+        "path": "en/insights/outlook-and-commentary"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/sustainability-blog",
+        "label": "Sustainability Now",
+        "path": "en/insights/sustainability-blog"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/two-minute-tech",
+        "label": "Two-minute Tech",
+        "path": "en/insights/two-minute-tech"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/the-china-briefing",
+        "label": "The China Briefing",
+        "path": "en/insights/the-china-briefing"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/the-india-briefing",
+        "label": "The India Briefing",
+        "path": "en/insights/the-india-briefing"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/allianz-global-investors-academy",
+        "label": "Allianz Global Investors Academy",
+        "path": "en/insights/allianz-global-investors-academy"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/outlook-2027",
+        "label": "Go to page DISCOVER MORE",
+        "path": "en/insights/outlook-2027"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/sustainable-investing-in-2027-five-themes-in-focus",
+        "label": "Go to page Discover more",
+        "path": "en/insights/sustainable-investing-in-2027-five-themes-in-focus"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/global-equity-compass-dec-2026",
+        "label": "Go to page Discover more",
+        "path": "en/insights/global-equity-compass-dec-2026"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/democrats-take-congress-but-sweeping-change-looks-unlikely",
+        "label": "Go to page Discover more",
+        "path": "en/insights/democrats-take-congress-but-sweeping-change-looks-unlikely"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/multi-asset-tactical-view-december-2026",
+        "label": "Go to page Discover more",
+        "path": "en/insights/multi-asset-tactical-view-december-2026"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/fixed-income-forward-december-2026",
+        "label": "Go to page Discover more",
+        "path": "en/insights/fixed-income-forward-december-2026"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/energy-transition-investing-in-the-enablers-of-change",
+        "label": "Go to page Discover more",
+        "path": "en/insights/energy-transition-investing-in-the-enablers-of-change"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/regenerative-agriculture-the-key-to-resilient-food-systems",
+        "label": "Regenerative agriculture – the key to resilient food systems?",
+        "path": "en/insights/regenerative-agriculture-the-key-to-resilient-food-systems"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/infrastructure-bridging-the-gap-between-ambition-and-reality",
+        "label": "Infrastructure: bridging the gap between ambition and reality",
+        "path": "en/insights/infrastructure-bridging-the-gap-between-ambition-and-reality"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/footprint-and-handprint-sustainability-impact",
+        "label": "Footprint and handprint: measuring both sides of a company’s impact",
+        "path": "en/insights/footprint-and-handprint-sustainability-impact"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/laying-the-foundations-for-cleaner-construction",
+        "label": "Laying the foundations for cleaner construction",
+        "path": "en/insights/laying-the-foundations-for-cleaner-construction"
+      },
+      {
+        "url": "https://www.allianzgi.com/en/insights/EU-deforestation-rules-take-root",
+        "label": "EU deforestation rules take root [blog]",
+        "path": "en/insights/EU-deforestation-rules-take-root"
+      }
+    ],
+    "status_since": "2026-12-23T09:03:55.402944+08:00",
+    "discovery_method": "discover_fund_sites",
+    "last_discovered_at": "2026-12-22T09:03:24.453723+08:00",
+    "added_at": "2026-12-22",
+    "is_publicly_accessible": true,
+    "has_article_index": true,
+    "last_screened_at": "2026-12-23T09:03:02.462981+08:00",
+    "screening_signals": {
+      "status_code": 200,
+      "has_password_input": false,
+      "login_marker_count": 0,
+      "article_tags": 0,
+      "time_tags": 0,
+      "date_patterns": 0,
+      "h2_tags": 4,
+      "article_signals": 0
+    },
+    "screening_reason": "Research index detected",
+    "fit_score": 0.79,
+    "last_validated_at": "2026-12-23T09:03:09.553698+08:00",
+    "last_deep_analyzed_at": "2026-12-23T01:03:47Z",
+    "quality": "LOW",
+    "quality_score": 0.3,
+    "topics": "equity, multi-asset, macro",
+    "notes": "Marketing page; only quarterly Market Monitor PDFs"
   }
 ]

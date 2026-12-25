@@ -1522,6 +1522,29 @@
         "sort": "date_desc"
       },
       "listing_template_active": true
+    },
+    {
+      "id": "tcw",
+      "strategy_tags": ["fixed_income", "private_credit", "macro"],
+      "name": "TCW",
+      "short_name": "TCW",
+      "url": "https://www.tcw.com/insights?facetName=format&facetValue=Article",
+      "method": "playwright",
+      "frequency": "weekly",
+      "description": "Los Angeles-based global asset manager (~$200B AUM), founded in 1971 by Robert Day. Best known for active fixed income (core/core-plus bonds, securitized and mortgage credit), alongside asset-backed finance, private credit and equities.",
+      "notable_authors": [],
+      "expected_hostname": "tcw.com",
+      "listing_template": {
+        "type": "card_list",
+        "fetch": "playwright",
+        "wait_selector": "article span.tabular-nums",
+        "card": "article:has(span.tabular-nums)",
+        "link": "a.hover\\:underline",
+        "date": "span.tabular-nums",
+        "path_prefix": "/insights/",
+        "sort": "date_desc"
+      },
+      "listing_template_active": true
     }
   ]
 }

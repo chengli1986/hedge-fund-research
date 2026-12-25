@@ -1,6 +1,6 @@
 """P2a T10：沙箱交接演练（设计 §8 H 组，GMIA 两页）。只用测试根，不 sudo、不碰生产。
 
-票命令用 vendored 固定版本（＝已安装的 33194de5）的 tickets 模块，与 GMIA 新代码共用同一个测试根；
+票命令用 vendored 固定版本（＝已安装的 e8306cdd）的 tickets 模块，与 GMIA 新代码共用同一个测试根；
 GMIA 入口以子进程真跑（publish.py / scripts/publish_health.py，生成部分换成固定页面）。
   H-1：交接顺序 1～9 完整一遍；票到终态前两页新入口一律 2；released 后两页同时放行、首发 0。
   H-2：deployed 之后中断 → 回退票接替、保全、处置关闭、登记恢复、代码恢复、验证、最后恢复 crontab 再放行；
@@ -354,7 +354,7 @@ def test_m6_abort_precheck(dr, stage, state):
 
 
 A_LIVE = Path("/home/ubuntu/docs-site")
-S_LIVEPUB = Path("/home/ubuntu/.local/lib/livepub/releases/33194de587e41ad57cdd89de93c30980df421937"
+S_LIVEPUB = Path("/home/ubuntu/.local/lib/livepub/releases/e8306cdd58b42b9e330f4e6f5365bc45b16e945c"
                  "/tools/livepub/livepub.py")
 B2_STOP = ["gmia-daily", "gmia-health-page", "gmia-profile-refresh", "gmia-auto-promote",
            "gmia-fetcher-synthesis", "gmia-candidate-discovery"]
@@ -675,7 +675,7 @@ def test_r3_checklist_open_command_verbatim(dr):
     text = (REPO / "docs" / "p2a-handover-checklist.md").read_text()
     blk = text[text.index("### 第 2 步 建票 `open`"):]
     cmd = blk[blk.index("```\n") + 4:blk.index("\n```", blk.index("```\n") + 4)]
-    lp_py = REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub" / "livepub.py"
+    lp_py = REPO / "tests" / "vendor" / "livepub-e8306cdd" / "tools" / "livepub" / "livepub.py"
     subs = {"$LP": f"{shlex.quote(sys.executable)} -I {shlex.quote(str(lp_py))}", "<H>": dr.h, "<T>": dr.t,
             "<D>": dr.d, "<CRON_STOPPED>": dr.fs.sha256_bytes(CRON_STOPPED),
             "<CRON_RESTORE>": dr.fs.sha256_bytes(CRON_RESTORE), "/home/ubuntu/hedge-fund-research": str(dr.dep.path)}
@@ -701,11 +701,11 @@ AST_VERSION = "0b52a403"                            # a-status 取这一版（�
 DS_GATE = Path("/home/ubuntu/tmp/ds-p2a-gate")      # docs-site fix/live-pages-gate-stopped-window（只读）
 GATE_VERSION = "f6aa15ae"                           # cron_swap.py（r4 时闸门分支 HEAD；ffef5daf 定名）
 SAFE_NOW = "2026-12-03T10:00:00Z"                   # 离 19:45Z 的旧任务远（M5 余量检查用测试时钟）
-LP_PY = REPO / "tests" / "vendor" / "livepub-33194de5" / "tools" / "livepub" / "livepub.py"
+LP_PY = REPO / "tests" / "vendor" / "livepub-e8306cdd" / "tools" / "livepub" / "livepub.py"
 
 
 def _lp(dr, *args: str) -> subprocess.CompletedProcess:
-    """固定版本 CLI（vendored＝已安装的 33194de5），与清单 `$LP` 同一入口。"""
+    """固定版本 CLI（vendored＝已安装的 e8306cdd），与清单 `$LP` 同一入口。"""
     return subprocess.run([sys.executable, "-I", str(LP_PY), *args, "--a", str(dr.w.roots.registry_repo)],
                           env=dr.w.env, capture_output=True, text=True, timeout=120)
 
