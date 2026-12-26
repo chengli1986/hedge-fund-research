@@ -46,6 +46,8 @@ import gmia_compliance as gc  # noqa: E402
     "https://www.metlife.com/bin/MLApp/globalMarketingPlatform/fetchContentColumnGridContentListing",
     "https://www.metlife.com/investments/en-us/insights/",
     "https://www.ark-invest.com/articles/analyst-research/breaking-the-copper-wall",
+    "https://metlife.com/",
+    "https://ark-invest.com/",
 ])
 def test_the_listed_sites_and_their_subdomains_are_listed(url):
     assert bf.listed(url)
