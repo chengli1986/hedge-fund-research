@@ -2537,6 +2537,49 @@ def fetch_ares_management(source: dict) -> list[dict]:
 
 ROBECO_CARD_SELECTOR = "div.card[data-testid='grid-list-item']"
 ROBECO_SKIP_TYPES = {"podcast", "video", "webinar"}
+_ROBECO_PATH_RE = re.compile(r"/insights/\d{4}/\d{2}/[^/?#\s]+")
+_ROBECO_PAYLOAD_RE = re.compile(
+    r"<script[^>]*\bid=[\"']__NUXT_DATA__[\"'][^>]*>(.*?)</script>", re.S)
+
+
+def _robeco_payload_dates(html: str) -> dict[str, str]:
+    """Map each article path ("/insights/YYYY/MM/<slug>") to its payload date.
+
+    The card's <time> text is redrawn in the browser's local timezone after
+    hydration (the front end reads the date-only "2026-12-24" as UTC midnight),
+    so on a host west of UTC every card shows the day before (Mac Mini,
+    2026-12-25). The Nuxt payload keeps the date as published. It is a flat
+    devalue array: an item is a dict of indexes with "date" -> "YYYY-MM-DD" and
+    "link" -> {"url": "/insights/..."}. Anything unexpected gives an empty or
+    partial map and the caller keeps the card text.
+    """
+    m = _ROBECO_PAYLOAD_RE.search(html)
+    if not m:
+        return {}
+    try:
+        data = json.loads(m.group(1))
+    except ValueError:
+        return {}
+    if not isinstance(data, list):
+        return {}
+
+    def at(i: object) -> object:
+        if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(data):
+            return data[i]
+        return None
+
+    dates: dict[str, str] = {}
+    for item in data:
+        if not isinstance(item, dict) or "date" not in item or "link" not in item:
+            continue
+        date, link = at(item["date"]), at(item["link"])
+        url = at(link.get("url")) if isinstance(link, dict) else None
+        if not (isinstance(date, str) and isinstance(url, str)):
+            continue
+        path = _ROBECO_PATH_RE.search(url)
+        if path and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            dates.setdefault(path.group(0), date)
+    return dates
 
 
 def fetch_robeco(source: dict) -> list[dict]:
@@ -2558,6 +2601,7 @@ def fetch_robeco(source: dict) -> list[dict]:
     )
     soup = BeautifulSoup(html, "html.parser")
     expected_host = source["expected_hostname"]
+    payload_dates = _robeco_payload_dates(html)
 
     article_url_pattern = re.compile(r"/insights/\d{4}/\d{2}/")
     date_pattern = re.compile(r"^(\d{2})-(\d{2})-(\d{4})$")
@@ -2615,6 +2659,11 @@ def fetch_robeco(source: dict) -> list[dict]:
                     parsed_date = None
             if not parsed_date:
                 parsed_date = parse_date(date_raw)
+        # The payload date wins over the card text (timezone-shifted, see
+        # _robeco_payload_dates); date_raw keeps what the card showed.
+        path = _ROBECO_PATH_RE.search(urlparse(url_target).path)
+        if path and path.group(0) in payload_dates:
+            parsed_date = payload_dates[path.group(0)]
 
         # The same URL appears in more than one list; keep the first card that has
         # a date (an undated first copy must not hide a dated later one).
