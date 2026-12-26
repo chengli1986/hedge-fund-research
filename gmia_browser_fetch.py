@@ -42,6 +42,10 @@ BROWSER_HOSTS = (
     "madisoninvestments.com",
     "partners-cap.com",
     "partnersgroup.com",
+    # 12-27: refused to plain requests (MetLife from BJT 12-26, ARK article pages
+    # throughout); a default windowed Chromium got 200 (user-approved probe).
+    "metlife.com",
+    "ark-invest.com",
 )
 
 FETCH_TIMEOUT_S = 60          # whole fetch: browser start, navigation, challenge, body

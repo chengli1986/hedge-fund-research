@@ -42,8 +42,12 @@ import gmia_compliance as gc  # noqa: E402
     "https://partners-cap.com/insights/",
     "https://www.partnersgroup.com/en/news-and-views/perspective",
     "https://DoubleLine.com/x",
+    # 12-27: plain requests refused, a default windowed Chromium let in (user-approved probe)
+    "https://www.metlife.com/bin/MLApp/globalMarketingPlatform/fetchContentColumnGridContentListing",
+    "https://www.metlife.com/investments/en-us/insights/",
+    "https://www.ark-invest.com/articles/analyst-research/breaking-the-copper-wall",
 ])
-def test_the_seven_sites_and_their_subdomains_are_listed(url):
+def test_the_listed_sites_and_their_subdomains_are_listed(url):
     assert bf.listed(url)
 
 
@@ -51,6 +55,8 @@ def test_the_seven_sites_and_their_subdomains_are_listed(url):
     "https://evil-doubleline.com/",
     "https://doubleline.com.example.org/",
     "https://www.pimco.com/us/en/insights",
+    "https://notmetlife.com/",
+    "https://ark-invest.com.example.org/",
     "https://franklintempletonprod.widen.net/content/x.pdf",
     "not a url",
     "",
