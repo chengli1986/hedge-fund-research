@@ -16345,9 +16345,7 @@
       "days_with_articles": 7,
       "avg_quality_score": 0.712,
       "newest_article_date": "2026-12-17"
-    }
-  ],
-  "active_trials": [
+    },
     {
       "id": "quantica-capital",
       "name": "Quantica Capital",
@@ -16357,7 +16355,7 @@
       "quality": "MEDIUM",
       "topics": "trend following, CTA, managed futures, diversification",
       "start_date": "2026-12-20",
-      "end_date": null,
+      "end_date": "2026-12-26",
       "daily_checks": {
         "2026-12-20": {
           "accessible": true,
@@ -16478,10 +16476,30 @@
           ],
           "error": null,
           "fetcher_used": true
+        },
+        "2026-12-26": {
+          "accessible": true,
+          "article_count": 10,
+          "date_count": 10,
+          "newest_date": "2026-11-18",
+          "article_urls": [
+            "https://quantica-capital.com/en/publication/qi-2026Q4",
+            "https://quantica-capital.com/en/publication/qi-2026Q3",
+            "https://quantica-capital.com/en/publication/qi-2026Q2",
+            "https://quantica-capital.com/en/publication/qi-2026Q1",
+            "https://quantica-capital.com/en/publication/qi-2025Q4",
+            "https://quantica-capital.com/en/publication/qi-2025Q3",
+            "https://quantica-capital.com/en/publication/qi-2025Q2",
+            "https://quantica-capital.com/en/publication/qi-2025Q1",
+            "https://quantica-capital.com/en/publication/qi-2024Q4",
+            "https://quantica-capital.com/en/publication/qi-2024Q3"
+          ],
+          "error": null,
+          "fetcher_used": true
         }
       },
-      "auto_decided": false,
-      "outcome": null,
+      "auto_decided": true,
+      "outcome": "pass",
       "quality_samples": [
         {
           "sampled": 3,
@@ -16622,9 +16640,22 @@
           "error": "No new (un-sampled) article links available",
           "day": 6,
           "date": "2026-12-25"
+        },
+        {
+          "sampled": 0,
+          "articles": [],
+          "avg_score": 0.0,
+          "error": "No new (un-sampled) article links available",
+          "day": 7,
+          "date": "2026-12-26"
         }
-      ]
+      ],
+      "total_articles": 70,
+      "days_with_articles": 7,
+      "avg_quality_score": 0.906,
+      "newest_article_date": "2026-11-18"
     }
   ],
-  "last_summary_sent_date": "2026-12-25"
+  "active_trials": [],
+  "last_summary_sent_date": "2026-12-26"
 }
