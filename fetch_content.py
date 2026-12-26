@@ -3449,6 +3449,50 @@ def _fetch_content_tcw(article: dict) -> Optional[tuple[Path, str]]:
     return (content_path, "ok")
 
 
+def _fetch_content_quantica_capital(article: dict) -> Optional[tuple[Path, str]]:
+    """Fetch a Quantica Capital Quarterly Insights piece via requests (SSR).
+
+    The listing (quantica-capital.com/en/publications) is a card_list
+    template. Each /en/publication/qi-<YYYYQn> page carries a 2.6-4.3k-char
+    abstract in ``article.prose`` plus a "Download PDF" link to
+    /publications/pdf/<YYYYQn>_QuanticaQuarterlyInsights.pdf (40-60k chars,
+    opens with the title; measured 2026-12-26 on 2026Q4, 2025Q1, 2024Q3).
+    The PDF is the body when it matches the title (``_linked_article_pdf``);
+    otherwise the page abstract is kept when >= 500 chars. The page has no
+    charset in its headers (requests guesses ISO-8859-1), so it is parsed
+    from bytes to keep the UTF-8 dashes intact.
+    """
+    url = article["url"]
+    log.info("  Quantica: fetching article page %s", url)
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+    except Exception as e:
+        log.error("  Quantica: fetch failed: %s", e)
+        return None
+
+    soup = BeautifulSoup(resp.content, "html.parser", from_encoding="utf-8")
+    title_tag = soup.select_one("title")
+    title = article.get("title") or (title_tag.get_text(" ", strip=True) if title_tag else "")
+
+    text = ""
+    pdf_link = soup.select_one('a[href*="/publications/pdf/"][href$=".pdf"]')
+    if pdf_link is not None:
+        text = _linked_article_pdf(pdf_link, url, title, "Quantica")
+    if not text:
+        body = soup.select_one("article")
+        _note_selector_result(body is not None)
+        text = _normalize_html(str(body), "p, li, h2, h3, h4") if body is not None else ""
+    if not _check_min_content_length(text, 500):
+        log.warning("  Quantica: extracted text too short (%d chars)", len(text))
+        return None
+
+    content_path = CONTENT_DIR / f"{article['id']}.txt"
+    _atomic_write(content_path, text.encode("utf-8"))
+    log.info("  Quantica: saved %d chars to %s", len(text), content_path.name)
+    return (content_path, "ok")
+
+
 CONTENT_FETCHERS = {
     "gmo": _fetch_content_gmo,
     "oaktree": _fetch_content_oaktree,
@@ -3513,6 +3557,7 @@ CONTENT_FETCHERS = {
     "calamos-investments": _fetch_content_calamos_investments,
     "aspect-capital": _fetch_content_aspect_capital,
     "tcw": _fetch_content_tcw,
+    "quantica-capital": _fetch_content_quantica_capital,
 }
 
 

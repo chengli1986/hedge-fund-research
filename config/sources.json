@@ -1545,6 +1545,29 @@
         "sort": "date_desc"
       },
       "listing_template_active": true
+    },
+    {
+      "id": "quantica-capital",
+      "strategy_tags": ["quant", "macro", "multi_asset"],
+      "name": "Quantica Capital",
+      "short_name": "Quantica",
+      "url": "https://quantica-capital.com/en/publications",
+      "method": "ssr",
+      "frequency": "quarterly",
+      "description": "Swiss systematic investment manager (~$1B AUM), founded in 2003 in Schaffhausen by Bruno Gmür and now run mostly from Zurich; privately owned by its management. Runs the Quantica Managed Futures Program (since 2005), a medium-term trend-following CTA trading 100+ liquid futures markets.",
+      "notable_authors": [],
+      "expected_hostname": "quantica-capital.com",
+      "listing_template": {
+        "type": "card_list",
+        "fetch": "requests",
+        "card": "a[href^=\"/en/publication/\"]",
+        "link": "self",
+        "title": "span.line-clamp-3",
+        "date": "span.hidden.lg\\:inline-block",
+        "path_prefix": "/en/publication/",
+        "sort": "date_desc"
+      },
+      "listing_template_active": true
     }
   ]
 }

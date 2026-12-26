@@ -42,7 +42,7 @@ Shapes with no template type today: `sitemap_plus_page` (2),
 `attestation` (2), `card_list_paginated` (1). Each is one source short of
 being worth building.
 
-## TEMPLATE — card_list (23)
+## TEMPLATE — card_list (24)
 
 | source | note |
 | --- | --- |
@@ -69,6 +69,7 @@ being worth building.
 | calamos-investments | SSR /insights page of `div.media-body` cards, one `a` link + `p.literature-date` per piece, `sort=date_desc`; about five items (quarterly team outlooks plus the odd PDF paper). Blog posts carry the body in `div.wysiwyg-content` (fund disclosures `div.disclosures` dropped); PDF items go through the shared PDF-URL path. Template-only (auto-promoted 2026-12-12, no hand-written function) |
 | aspect-capital | SSR /insight/ grid of `a.insight-panel` cards (the card is the link), `h2` title + `span.meta` date ("Nov. 30 2026"), `sort=date_desc`; about ten items. Card titles are cut with "…" on the listing. Pages carry only a lead: insight papers link a free /documents/ PDF under `#downloadForm`, which the extractor reads; press features and podcasts hosted elsewhere are refused (title-only). Template-only (auto-promoted 2026-12-18, no hand-written function) |
 | tcw | Client-rendered /insights page filtered to the Article facet (`fetch: playwright`, `wait_selector=article span.tabular-nums`): `article` cards with an `a.hover\:underline` title link + `span.tabular-nums` date, `path_prefix=/insights/`, `sort=date_desc`; about six items. Article pages are SSR but behind an Imperva-style bot wall ("Pardon Our Interruption" to plain requests after a burst), so the extractor reads them in Playwright too: the body is the outermost `div.prose` blocks (disclaimer sections dropped); short press releases (~200 chars) are refused (title-only). Template-only (auto-promoted 2026-12-25, no hand-written function) |
+| quantica-capital | SSR /en/publications page of `a[href^="/en/publication/"]` cards (the card is the link), `span.line-clamp-3` title + `span.hidden.lg\:inline-block` date, `path_prefix=/en/publication/`, `sort=date_desc`; ten Quarterly Insights issues. Each page holds a 2.6-4.3k-char abstract in `article.prose` and a "Download PDF" link to /publications/pdf/<YYYYQn>_QuanticaQuarterlyInsights.pdf (40-60k chars, opens with the title), which the extractor reads; the abstract is the fallback. Page is parsed from bytes (no charset header, requests would guess ISO-8859-1). Template-only (auto-promoted 2026-12-26, no hand-written function) |
 
 ## TEMPLATE — rss_feed (12)
 

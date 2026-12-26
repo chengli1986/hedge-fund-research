@@ -103,6 +103,7 @@ BADGE_COLORS: dict[str, str] = {
     "calamos-investments": "#e80048",       # Calamos crimson (grid search with all 60 existing, contrast 4.5-9: min RGB dist 48.8 — 48.8 to #c2185b Research Affiliates, 54.3 to #e01818, 80.4 to #e00098 CFM; WCAG AA 4.64:1 on white)
     "aspect-capital": "#d020b8",            # Aspect fuchsia (grid search with all 61 existing, contrast 4.5-9, HLS saturation <=0.85 and lightness >=0.25: min RGB dist 48.0 — 48.0 to #e00098 CFM, 49.7 to #a31fa3 Loomis, 51.2 to #c018e8 Fulcrum; WCAG AA 4.58:1 on white)
     "tcw": "#306080",                       # TCW slate blue (grid search with all 62 existing, contrast 4.5-9, HLS saturation <=0.85 and lightness >=0.25: min RGB dist 47.6 — 47.6 to #4a6fa5 GSAM, 48.0 to #508070 DoubleLine, 48.4 to #00607a T. Rowe; WCAG AA 6.75:1 on white)
+    "quantica-capital": "#a05828",          # Quantica rust (grid search with all 63 existing, contrast 4.5-9, HLS saturation <=0.85 and lightness >=0.25: min RGB dist 45.9 — 45.9 to #b07d12, 46.0 to #806048, 46.4 to #827717; WCAG AA 5.36:1 on white)
 }
 
 INITIAL_VISIBLE = 20
@@ -557,6 +558,13 @@ _FUND_PROFILES: dict[str, dict] = {
         "desc_zh": "总部位于洛杉矶的全球资产管理公司，1971 年由 Robert Day 创立，管理资产约 $200B。以主动型固定收益见长（核心/核心增强债券、证券化与抵押贷款信贷），另有资产支持融资（ABF）、私募信贷与股票策略。",
         "notable_en": "Publishes same-day Fed Flash / ECB Flash notes on central-bank decisions, plus research on asset-backed finance and on how the AI capex cycle is financed across credit markets.",
         "notable_zh": "央行议息当天发布 Fed Flash / ECB Flash 速评，另有资产支持融资（ABF）研究，以及 AI 资本开支周期在各类信贷市场如何融资的分析。",
+    },
+    "quantica-capital": {
+        "founded": "2003", "aum": "~$1B", "hq": "Schaffhausen, Switzerland",
+        "type_en": "Systematic CTA / Managed Futures", "type_zh": "系统化 CTA / 管理期货",
+        "desc_zh": "瑞士独立系统化投资管理人，2003 年由数学家、精算师 Bruno Gmür 博士在沙夫豪森创立，管理层全资持有，团队现主要在苏黎世办公，管理资产约 ~$1B。旗舰产品 Quantica Managed Futures Program 自 2005 年运行，是中期趋势跟踪 CTA，交易 100 多个高流动性期货市场。",
+        "notable_en": "Flagship Quantica Managed Futures Program has a track record since 2005; its Quarterly Insights research series studies trend-following as portfolio protection versus bonds, capacity and speed of trend signals.",
+        "notable_zh": "旗舰管理期货策略自 2005 年起有连续业绩记录；季度研究《Quarterly Insights》专注趋势跟踪：与债券的组合保护作用对比、策略容量、信号速度等。",
     },
 }
 
