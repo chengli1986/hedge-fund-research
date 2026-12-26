@@ -2551,7 +2551,8 @@ def _robeco_payload_dates(html: str) -> dict[str, str]:
     2026-12-25). The Nuxt payload keeps the date as published. It is a flat
     devalue array: an item is a dict of indexes with "date" -> "YYYY-MM-DD" and
     "link" -> {"url": "/insights/..."}. Anything unexpected gives an empty or
-    partial map and the caller keeps the card text.
+    partial map and the caller keeps the card text; so does a path listed
+    under two different dates.
     """
     m = _ROBECO_PAYLOAD_RE.search(html)
     if not m:
@@ -2569,6 +2570,7 @@ def _robeco_payload_dates(html: str) -> dict[str, str]:
         return None
 
     dates: dict[str, str] = {}
+    conflicting: set[str] = set()
     for item in data:
         if not isinstance(item, dict) or "date" not in item or "link" not in item:
             continue
@@ -2578,7 +2580,13 @@ def _robeco_payload_dates(html: str) -> dict[str, str]:
             continue
         path = _ROBECO_PATH_RE.search(url)
         if path and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
-            dates.setdefault(path.group(0), date)
+            key = path.group(0)
+            if dates.setdefault(key, date) != date:
+                conflicting.add(key)
+    # One URL under two dates: we cannot tell which is the publication date,
+    # so that card keeps its own text rather than a possibly older date.
+    for key in conflicting:
+        del dates[key]
     return dates
 
 

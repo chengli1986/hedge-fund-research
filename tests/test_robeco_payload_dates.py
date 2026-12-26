@@ -8,6 +8,7 @@ fetch_robeco now takes the date from the payload and keeps the card text only
 as a fallback. The fixtures are the same listing page captured on both hosts at
 2026-12-25 08:42Z, trimmed to the cards plus the payload.
 """
+import json
 import re
 from pathlib import Path
 
@@ -82,3 +83,22 @@ def test_card_missing_from_payload_keeps_card_text(monkeypatch):
     # The rest still come from the payload.
     assert by_slug["quant-chart-ipos-an-opportunity-after-the-debut"] == "2026-12-23"
     assert by_slug["agentic-ai-and-alpha"] == "2026-08-25"
+
+
+def test_one_url_under_two_dates_keeps_card_text(monkeypatch):
+    # A second payload item for the newest article with an older date, listed
+    # first: we cannot tell which date is right, so the card keeps its own text
+    # and stays in the top 10 (Codex r1-02).
+    html = _page("ec2")
+    m = fa._ROBECO_PAYLOAD_RE.search(html)
+    data = json.loads(m.group(1))
+    target = "/insights/2026/12/agentic-ai-in-investment-research-automate-structure-or-delegate"
+    pos = next(k for k, it in enumerate(data) if isinstance(it, dict) and {"date", "link"} <= it.keys()
+               and isinstance(data[it["link"]], dict) and data[data[it["link"]]["url"]] == target)
+    orig = data[pos]
+    data[pos] = dict(orig, date=len(data))   # old date, where the original was
+    data.extend(["2026-06-01", dict(orig)])  # the correct item now comes later
+    html = html[:m.start(1)] + json.dumps(data) + html[m.end(1):]
+    assert fa._robeco_payload_dates(html).get(target) is None
+    arts = _fetch(monkeypatch, html)
+    assert arts[0]["url"].endswith(target) and arts[0]["date"] == "2026-12-24"  # EC2 card text
