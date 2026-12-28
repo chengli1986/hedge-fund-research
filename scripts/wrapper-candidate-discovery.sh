@@ -47,6 +47,16 @@ push_or_flag() {
         echo "$(ts) WARNING: git push ($1) held: status guard did not run ($GUARD_FAILED)"
         return
     fi
+    # Pull main first: every merge to main made the next bare push be refused
+    # and the job exit 3 (2026-12-27, 12-28). The user accepted (2026-12-28)
+    # that EC2 then follows main: a merge reaches production at the next run.
+    # No autostash: a dirty tree or a conflict aborts and is flagged as before.
+    if ! git pull --rebase --quiet origin main 2>&1; then
+        git rebase --abort >/dev/null 2>&1 || true
+        echo "$(ts) WARNING: git pull --rebase ($1) failed; not pushed"
+        PUSH_FAILED="${PUSH_FAILED:+$PUSH_FAILED, }$1"
+        return
+    fi
     if ! git push 2>&1; then
         echo "$(ts) WARNING: git push ($1) failed"
         PUSH_FAILED="${PUSH_FAILED:+$PUSH_FAILED, }$1"
