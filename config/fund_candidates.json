@@ -141,7 +141,7 @@
     "is_publicly_accessible": true,
     "has_article_index": true,
     "fit_score": 0.88,
-    "notes": "Insights page 403 to fetch; stays watchlist",
+    "notes": "Insights page 403 to bots; unverifiable",
     "research_links": [
       {
         "url": "https://www.blackstone.com/insights/",
@@ -195,7 +195,7 @@
       "article_signals": 3
     },
     "screening_reason": "Research index detected",
-    "last_deep_analyzed_at": "2026-11-17T01:03:44Z",
+    "last_deep_analyzed_at": "2026-12-28T01:03:36Z",
     "quality": "MEDIUM",
     "topics": "private credit, private equity, real assets",
     "strategy_tags": [
@@ -2824,7 +2824,7 @@
       "real_assets",
       "event_driven"
     ],
-    "notes": "Insights URL now 301s to tpg.com (acquired)",
+    "notes": "URL 301s to tpg.com (acquired); no insights index",
     "official_domain": "www.angelogordon.com",
     "research_links": [
       {
@@ -2852,7 +2852,7 @@
     "screening_reason": "Login/paywall detected",
     "fit_score": 0.97,
     "last_validated_at": "2026-07-20T09:00:16.425234+08:00",
-    "last_deep_analyzed_at": "2026-11-18T01:03:56+00:00",
+    "last_deep_analyzed_at": "2026-12-28T01:03:36Z",
     "quality": "LOW",
     "quality_score": 0.1,
     "topics": "private credit, real estate",
@@ -4175,9 +4175,7 @@
     "source": "manual",
     "status": "watchlist",
     "strategy_tags": [
-      "event_driven",
-      "real_assets",
-      "private_credit"
+      "real_assets"
     ],
     "rss_url": "https://www.nexpoint.com/feed/",
     "official_domain": "www.nexpoint.com",
@@ -4186,10 +4184,10 @@
     "last_discovered_at": "2026-09-19T09:00:09.476701+08:00",
     "status_since": "2026-09-19T09:01:57.570311+08:00",
     "quality": "LOW",
-    "quality_score": 0.35,
-    "topics": "real estate, income, alternatives",
-    "notes": "Product-promoting commentary, qualitative; thin",
-    "last_deep_analyzed_at": "2026-11-12T01:04:14Z",
+    "quality_score": 0.3,
+    "topics": "real estate, alternatives, mineral rights",
+    "notes": "Promotional, undated whitepapers, ~8 items",
+    "last_deep_analyzed_at": "2026-12-28T01:03:36Z",
     "added_at": "2026-09-18"
   },
   {
