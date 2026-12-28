@@ -4175,7 +4175,9 @@
     "source": "manual",
     "status": "watchlist",
     "strategy_tags": [
-      "real_assets"
+      "event_driven",
+      "real_assets",
+      "private_credit"
     ],
     "rss_url": "https://www.nexpoint.com/feed/",
     "official_domain": "www.nexpoint.com",
