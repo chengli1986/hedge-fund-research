@@ -1,6 +1,7 @@
 # GMIA 抓取迁到 Mac Mini — 任务书 v0.6（2026-12-22，v0.5 由 ec2-health 写；v0.6 增补 §1-5、§4.12、T18 由 MINI-WEBDEV 写）
 
 ## §0 当前进度
+- **12-29（MINI-WEBDEV）**：切换后第 2 晚（北京 12-29）Mini 64/64 源列出、3 篇新文正文全存、批次 imported，EC2 Stage 3–5 OK；principal-am 429、CFM 403 再现（时好时坏，第 3 晚再看）。PR #16（候选发现推前先拉，afafcea）、PR #17（ARK/MetLife/Rothschild 拦截标记只对 EC2，951c5c0）已合并并部署 EC2。§9 补记 12-29 EC2 全仓审核 3 条非阻断项。下一步：T15 第 3 晚＋回退演练。
 - **12-28（MINI-WEBDEV）**：T14 已于 12-27 09:12 BJT 切换（用户授权，live epoch 2，EC2 04:25 `--from-mini`）；PR #14 已合并 main a286990。切换后第 1 晚（北京 12-28）只读核查通过：批次 imported、导入 22 篇、Stage 3–5 全 OK、页面与健康页照常更新、今晚无重复行、principal-am/gcm 无 429；MetLife 走浏览器 10 篇正文全存；PIMCO 1 篇正文是弹窗文字（未摘要，待查）。§9 补记 12-28 EC2 补审 4 条非阻断项。下一步：T15 第 2、3 晚＋回退演练。
 - **12-27（MINI-WEBDEV）**：EC2 正文周审邮件显示 Mini 上 MetLife、ARK 也是 403。查明被拒的是普通请求：带窗口的浏览器现场测 4 次全部 200（用户同意）。用户同意开分支 `fix/t18-metlife-ark`，在 T18 名单加这两家（§4.12 末「12-27 增补」）。测试先红后绿；全量失败集合与 main 逐条相同（364 条 Mini 上跑不了的 EC2 用例）；生产方式实测两家列表、正文都通过。代码审 1/3：阻断 2 条，修 1 条（补测试），1 条重判记已知限制，没再送复审。Blue Owl 只有 1 篇是站方自己拒，不算被拦，不处理。推送、PR、合并、上线都另问用户。
 - **12-26（MINI-WEBDEV）**：用户同意后合并 PR #9（main 3a4cfe2，CI 通过），EC2 生产目录拉到 3a4cfe2（模式仍 shadow、crontab 未改）；Mini 5 个 launchd 的 GMIA_CODE_REF 改为 origin/main 并重载（切换准备 3 项都已完成）。Man Group 声明上线后第 1 晚（北京 12-26）Mini 10 篇＝EC2 10 篇。**Robeco 两项原因已查清（离线解析两台存下的页面＋每晚日志，没再发请求）**：日期早一天＝卡片上的日期由前端按浏览器本地时区重画，抓取代码本身不看时区（已验证）；漏最新一篇＝Mini 当晚拿到的列表里本来就没有这一篇，和时区无关（已验证；第二晚出现时库里已有，又差一天，被当成更正跳过）；列表为什么旧，最可能是 CDN 节点缓存（未验证）。**用户 12-26 改定：Robeco 日期在切换前修**（改了 12-25「搬完再修」）：分支 `fix/robeco-raw-date`，只改 `fetch_robeco`，日期改读页面 `__NUXT_DATA__` 的原始日期，读不到才用卡片文字；不改浏览器设置；两台页面的离线夹具测试都得出 EC2 的日期。「晚一晚」照旧不修。代码审 1/3（gpt-6.2-sol high，636622e）：需修改，阻断 2 条。重判：r1-02（同一 URL 在 payload 里有两个不同日期时取第一条，可能写成旧日期、挤出前 10）为阻断，已修（冲突就用卡片文字，加测试）；r1-01（payload 日期格式对但日历上不存在，如 12-32）重判为非阻断：网站自己的页面也会坏，改版只会换格式、格式不对已回退，记**已知限制**。复审 2/3（gpt-6.2-sol medium，74ca2b5）：**通过**（r1-02 已解决，无新问题，两台夹具、EC2 结果不变）。全量失败集合与改动前逐条相同（364 条 Mini 上跑不了的 livepub/EC2 用例）。推送、PR、合并、EC2 拉取都另问用户。
@@ -286,6 +287,11 @@ gmia-daily 的 Stage 3（analyze_articles）、3b（tag_articles）、4（publis
   - `gmia-fetcher-health.py:1559`：生成邮件时才导入模块，导入失败就发不出健康邮件。模块真缺时抓取本身会先坏。
   - `fetch_articles.py:2401`：MetLife 列表接口的 `resp.json()` 没有 try，接口返回非 JSON 时抛异常；上层是否兜住未核。
   - `fetch_articles.py:1991`：Schroders sitemap 的正则过严。Schroders 只是候选源，没进生产。
+- 12-29 EC2 全仓代码审核（自 0e99f932，HEAD 951c5c0，51/54 批；ec2-health 会话转达，Mini 按 origin/main 只读核对；属实但不阻断，记入、不安排修）：
+  - `gmia-fetcher-health.py:1094` `recent_analysis_declines`：逐行 `json.loads` 没有单行 try，articles.jsonl 有一行坏数据时整段「正文太短未摘要」列表变空。只影响健康报告显示。
+  - `fetch_articles.py:1342` `fetch_gsam`：接口返回 `{"insights": null}` 时 `.get` 链报错，GSAM 当晚失败。主循环逐源 try/except，不影响别家，健康邮件会报。
+  - `fetch_articles.py:2994` `fetch_cohen_steers`：页内 `fetch()` 没设超时，对方不回应时一直等到作业超时；只拖慢，不影响已存结果。
+  - 同批另 2 条已在上面（:2401 MetLife、:1991 Schroders）；误报 6 条（publish.py:673 国旗已过滤、:3998 `ET.fromstring(str)` 带编码声明实测可解析、publish XSS 与 `_linked_article_pdf` 3 条）不记。
 
 ## §10 处理记录
 **本轮离交付近了哪一步：** 交接契约（快照、增量、提交顺序、回执）与 Mini 运行约束写实，开发可以照此拆任务。
