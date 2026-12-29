@@ -145,7 +145,8 @@
         ]
       },
       "listing_template_active": true,
-      "known_block": "Article pages refuse this server: every www.ark-invest.com/articles|videos page returns 403 (blocked_by_bot_protection) since 2026-10-13, re-checked daily to 2026-10-16; the RSS feed and robots.txt still answer 200, so new articles are listed with title only. Decided 2026-10-16: keep the source as is, no bypass."
+      "known_block": "Article pages refuse this server: every www.ark-invest.com/articles|videos page returns 403 (blocked_by_bot_protection) since 2026-10-13, re-checked daily to 2026-10-16; the RSS feed and robots.txt still answer 200, so new articles are listed with title only. Decided 2026-10-16: keep the source as is, no bypass.",
+      "known_block_env": ["ec2"]
     },
     {
       "id": "cambridge-associates",
@@ -651,7 +652,8 @@
       "content_probe_top_n": 8,
       "fetch_shape": "api_json",
       "known_block": "Every page refuses this server: the listing servlet, the insights page and the www.metlife.com home page all answer 403 with an Akamai \"Access Denied\" page (Server: AkamaiGHost) since 2026-12-02 03:48 BJT (last good fetch: health probe 2026-12-01 04:33 BJT); the project's usual browser headers and disclaimer cookies were already sent. Not checked from another network, so whether only this server is refused is unknown. Decided 2026-12-02: keep the source as is, no bypass.",
-      "known_block_listing": true
+      "known_block_listing": true,
+      "known_block_env": ["ec2"]
     },
     {
       "id": "ares-management",
@@ -788,7 +790,8 @@
       },
       "listing_template_active": true,
       "known_block": "Every page refuses this server: the listing, sitemap.xml and /en/rss/ all answer 403 with a Cloudflare \"Just a moment...\" challenge since 2026-11-22 (last good fetch 2026-11-21); robots.txt still answers 200 and allows these paths, and a plain browser User-Agent was already sent. Decided 2026-11-23: keep the source as is, no bypass.",
-      "known_block_listing": true
+      "known_block_listing": true,
+      "known_block_env": ["ec2"]
     },
     {
       "id": "goehring-rozencwajg",
