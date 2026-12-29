@@ -136,3 +136,25 @@ def test_every_known_block_in_the_config_records_a_decision():
         if "known_block" in s:
             assert re.search(r"Decided \d{4}-\d{2}-\d{2}", s["known_block"]), s["id"]
     assert gfh.KNOWN_BLOCK_EVIDENCE.search(BLOCKED)
+
+
+def test_known_blocks_that_recovered_on_the_mini_are_scoped_to_ec2():
+    """ARK, MetLife and Rothschild were refused on EC2 but pass from the Mini
+    (health mail "KNOWN BLOCK LIFTED" since 2026-12-27; user 2026-12-29:
+    scope them to EC2, keep the record for a rollback). A misspelt scope
+    would silently drop the exemption on EC2 too, so every scope must name
+    a real run environment."""
+    sys.path.insert(0, str(REPO))
+    import handoff_common as hc
+    sources = json.loads((REPO / "config" / "sources.json").read_text())["sources"]
+    for s in sources:
+        scope = s.get("known_block_env")
+        if scope is not None:
+            scope = [scope] if isinstance(scope, str) else scope
+            assert scope and set(scope) <= set(hc.RUN_ENVS), s["id"]
+    recovered = {"ark-invest", "metlife-im", "rothschild-co-am"}
+    on_mini = {s["id"]: s for s in hc.effective_sources(sources, "mini")}
+    on_ec2 = {s["id"]: s for s in hc.effective_sources(sources, "ec2")}
+    for sid in recovered:
+        assert "known_block" not in on_mini[sid], sid
+        assert "Decided" in on_ec2[sid]["known_block"], sid
