@@ -7203,8 +7203,9 @@
         "path": "insights/always-evolving"
       }
     ],
-    "status_since": "2026-12-30T09:04:00.344042+08:00",
+    "status_since": "2026-12-30T09:04:13.195865+08:00",
     "discovery_method": "discover_fund_sites",
-    "last_discovered_at": "2026-12-30T09:04:00.343993+08:00"
+    "last_discovered_at": "2026-12-30T09:04:00.343993+08:00",
+    "added_at": "2026-12-30"
   }
 ]
