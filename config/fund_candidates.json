@@ -669,7 +669,7 @@
     "is_publicly_accessible": true,
     "has_article_index": true,
     "fit_score": 0.95,
-    "notes": "Weekly+monthly views, dated; investor-confirm prompt",
+    "notes": "Weekly/monthly views, current; pro-investor notice",
     "research_links": [],
     "screening_signals": {
       "status_code": 200,
@@ -682,9 +682,9 @@
       "article_signals": 3
     },
     "screening_reason": "Research index detected",
-    "last_deep_analyzed_at": "2026-11-19T01:03:41.098601+00:00",
+    "last_deep_analyzed_at": "2026-12-30T01:03:59Z",
     "quality": "MEDIUM",
-    "quality_score": 0.72,
+    "quality_score": 0.7,
     "topics": "macro, multi-asset, fixed income",
     "strategy_tags": [
       "macro",
@@ -5992,11 +5992,11 @@
     "screening_reason": "Research index detected",
     "fit_score": 0.8543,
     "last_validated_at": "2026-11-21T09:03:03.965145+08:00",
-    "last_deep_analyzed_at": "2026-11-21T01:03:50Z",
+    "last_deep_analyzed_at": "2026-12-30T01:03:59Z",
     "quality": "HIGH",
     "quality_score": 0.78,
     "topics": "equity, long-term investing, AI",
-    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.71)",
+    "notes": "Quarterly letters current to Q3 2026",
     "synthesis_priority": true,
     "synthesis_priority_set_at": "2026-11-27T09:04:20.517686+08:00",
     "synthesis_attempted_at": "2026-11-27T01:07:21.565389+00:00",
@@ -7061,7 +7061,7 @@
     "name": "Payden & Rygel",
     "homepage_url": "https://www.payden.com",
     "source": "manual",
-    "status": "discovered",
+    "status": "inaccessible",
     "strategy_tags": [
       "fixed_income",
       "macro",
@@ -7111,9 +7111,100 @@
         "path": "insights"
       }
     ],
-    "status_since": "2026-12-29T09:04:24.782110+08:00",
+    "status_since": "2026-12-30T09:03:08.267837+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-29T09:04:14.259988+08:00",
-    "added_at": "2026-12-29"
+    "added_at": "2026-12-29",
+    "is_publicly_accessible": false,
+    "has_article_index": false,
+    "last_screened_at": "2026-12-30T09:03:03.251823+08:00",
+    "screening_signals": {
+      "status_code": 200,
+      "has_password_input": false,
+      "login_marker_count": 1,
+      "article_tags": 0,
+      "time_tags": 0,
+      "date_patterns": 8,
+      "h2_tags": 2,
+      "article_signals": 1
+    },
+    "screening_reason": "Insufficient article index signals",
+    "fit_score": 0.865,
+    "last_validated_at": "2026-12-30T09:03:08.267818+08:00",
+    "quality": "MEDIUM",
+    "quality_score": 0.62,
+    "topics": "fixed income, macro, EM",
+    "notes": "Current macro/rates series; article body unverified",
+    "last_deep_analyzed_at": "2026-12-30T01:03:59Z"
+  },
+  {
+    "id": "gqg-partners",
+    "name": "GQG Partners",
+    "homepage_url": "https://gqg.com",
+    "source": "manual",
+    "status": "discovered",
+    "strategy_tags": [
+      "equity",
+      "macro",
+      "emerging_markets"
+    ],
+    "research_url": "https://gqg.com/insights/",
+    "rss_url": "https://gqg.com/feed/",
+    "official_domain": "gqg.com",
+    "research_links": [
+      {
+        "url": "https://gqg.com/insights/",
+        "label": "Insights",
+        "path": "insights"
+      },
+      {
+        "url": "https://gqg.com/insights/?category=GQG%20Research",
+        "label": "GQG Research",
+        "path": "insights"
+      },
+      {
+        "url": "https://gqg.com/insights/?category=CIO%20Perspectives",
+        "label": "CIO Perspectives",
+        "path": "insights"
+      },
+      {
+        "url": "https://gqg.com/insights/?category=Webcasts",
+        "label": "Webcasts",
+        "path": "insights"
+      },
+      {
+        "url": "https://gqg.com/insights/?category=In%20the%20News",
+        "label": "In the News",
+        "path": "insights"
+      },
+      {
+        "url": "https://gqg.com/insights/?category=gqg%20shorts",
+        "label": "GQG Shorts",
+        "path": "insights"
+      },
+      {
+        "url": "https://gqg.com/insights/what-in-the-world/",
+        "label": "What in the World⁈",
+        "path": "insights/what-in-the-world"
+      },
+      {
+        "url": "https://gqg.com/insights/growth-is-the-new-value/",
+        "label": "Webcasts 17 Dec 2026 Growth Is the New Value Compounding growth at compelling prices",
+        "path": "insights/growth-is-the-new-value"
+      },
+      {
+        "url": "https://gqg.com/insights/opportunity-in-volatility/",
+        "label": "GQG Research 06 Nov 2026 Opportunity in Volatility Why post-election market dislocation may be stren",
+        "path": "insights/opportunity-in-volatility"
+      },
+      {
+        "url": "https://gqg.com/insights/always-evolving/",
+        "label": "CIO Perspectives 15 Oct 2026 Always Evolving Adapting as the AI cycle unfolds",
+        "path": "insights/always-evolving"
+      }
+    ],
+    "status_since": "2026-12-30T09:04:00.344042+08:00",
+    "discovery_method": "discover_fund_sites",
+    "last_discovered_at": "2026-12-30T09:04:00.343993+08:00"
   }
 ]
