@@ -50,7 +50,8 @@ BATCH_ID_RE = re.compile(r"\AB-(S\d{8}-\d{2})-(main|recovery)-(\d{2})\Z")
 ARTICLE_ID_RE = re.compile(r"\A[0-9a-f]{16}\Z")
 # Tasks that moved to the Mini and send a receipt / report (§4.5, §4.7).
 REPORT_TASKS = ("gmia-fetch", "gmia-nightly-test", "gmia-fetcher-health",
-                "gmia-content-audit", "gmia-ab-gate")
+                "gmia-content-audit", "gmia-ab-gate",
+                "gmia-candidate-assist")
 RUN_ID_RE = re.compile(r"\A\d{8}T\d{6}Z\Z")
 
 MODES = ("off", "shadow", "live")

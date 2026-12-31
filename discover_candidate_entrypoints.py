@@ -35,7 +35,7 @@ from entrypoint_scorer import (
     score_final_with_weights,
 )
 from discover_entrypoints import extract_nav_links
-from status_util import set_status
+from status_util import clear_block, is_block, page_title, record_block, set_status
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent
@@ -168,6 +168,21 @@ def fetch_page(url: str) -> str | None:
         return None
 
 
+def fetch_page_status(url: str) -> tuple[int | None, str | None, str]:
+    """(status, html, title) of the research page. html follows fetch_page()'s
+    rule (only for a 2xx answer); status and title are kept so a refusal can
+    be told apart from a timeout (DISCOVERY-FALLBACK §4.2). status is None
+    when no answer came at all."""
+    try:
+        with httpx.Client(headers=HEADERS, timeout=TIMEOUT, follow_redirects=True) as client:
+            resp = client.get(url)
+    except Exception as e:
+        log.warning("fetch_page_status(%s) failed: %s", url, e)
+        return None, None, ""
+    title = page_title(resp.text)
+    return resp.status_code, (resp.text if resp.is_success else None), title
+
+
 # ---------------------------------------------------------------------------
 # Data I/O
 # ---------------------------------------------------------------------------
@@ -227,7 +242,8 @@ def save_candidate_entrypoints(data: dict) -> None:
 # Main validation logic
 # ---------------------------------------------------------------------------
 
-def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) -> dict:
+def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False, *,
+                       fetch=None, on_block=None) -> dict:
     """Validate a single screened candidate by scoring its entrypoints.
 
     Steps:
@@ -241,6 +257,12 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
         candidate: A candidate dict with research_url and official_domain.
         weights: Scorer weights dict.
         dry_run: If True, don't persist anything.
+
+        fetch: Pages someone else fetched (the Mini): url -> html or None. When
+            given, nothing is fetched here and refusals are not looked for.
+        on_block: Called with {"http_status", "title", "url"} when EC2's own
+            request for the research page is refused; returning True holds
+            the step (the result is {"error": "blocked"}).
 
     Returns:
         Dict with entrypoints, fit_score, and metadata.
@@ -259,7 +281,20 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
 
     # Step 1: Fetch and score the main research page
     scored_pages: list[dict] = []
-    main_html = fetch_page(research_url)
+    if fetch is None:
+        get = fetch_page
+        status, main_html, title = fetch_page_status(research_url)
+        if is_block(status, title):
+            blocked = {"http_status": status, "title": title, "url": research_url}
+            if on_block and on_block(blocked):
+                log.warning("  %s: research page refused (HTTP %s); waiting for the Mini",
+                            fund_id, status)
+                return {"id": fund_id, "entrypoints": [], "fit_score": 0.0,
+                        "error": "blocked", "blocked": blocked}
+    else:
+        get = fetch
+        main_html = get(research_url)
+    main_answered = main_html is not None
 
     # Shell-HTML detection: httpx returned 200 OK but body is too small or has no
     # navigable links → page renders client-side. Skip scoring (which would emit
@@ -268,7 +303,7 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
         log.warning("  %s: httpx body %d chars (< %d threshold) — shell HTML, "
                     "needs_playwright", fund_id, len(main_html), SHELL_HTML_THRESHOLD)
         return {"id": fund_id, "entrypoints": [], "fit_score": 0.0,
-                "needs_playwright": True, "error": "shell_html",
+                "needs_playwright": True, "error": "shell_html", "main_answered": True,
                 "shell_size": len(main_html), "all_scored": []}
 
     if main_html:
@@ -286,7 +321,7 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
             log.warning("  %s: httpx body %d chars but 0 nav links — JS-rendered "
                         "index, needs_playwright", fund_id, len(main_html))
             return {"id": fund_id, "entrypoints": [], "fit_score": 0.0,
-                    "needs_playwright": True, "error": "no_nav_links",
+                    "needs_playwright": True, "error": "no_nav_links", "main_answered": True,
                     "shell_size": len(main_html), "all_scored": scored_pages}
 
         for link in nav_links[:MAX_NAV_LINKS]:
@@ -294,7 +329,7 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
             # Skip if same as main research URL
             if link_url.rstrip("/") == research_url.rstrip("/"):
                 continue
-            link_html = fetch_page(link_url)
+            link_html = get(link_url)
             if link_html:
                 link_scored = score_candidate_page(link_url, link_html, allowed_domains, weights)
                 scored_pages.append(link_scored)
@@ -304,7 +339,7 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
     # Step 2b: Also crawl homepage nav links for negative examples (careers/about/etc.)
     homepage_url = candidate.get("homepage_url") or ""
     if homepage_url and homepage_url.rstrip("/") != research_url.rstrip("/"):
-        home_html = fetch_page(homepage_url)
+        home_html = get(homepage_url)
         if home_html:
             home_nav_links = extract_nav_links(home_html, homepage_url, allowed_domains)
             seen_urls = {p["url"].rstrip("/") for p in scored_pages}
@@ -312,7 +347,7 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
                 link_url = link["url"]
                 if link_url.rstrip("/") in seen_urls:
                     continue
-                link_html = fetch_page(link_url)
+                link_html = get(link_url)
                 if link_html:
                     link_scored = score_candidate_page(link_url, link_html, allowed_domains, weights)
                     scored_pages.append(link_scored)
@@ -334,7 +369,97 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False) ->
         "fit_score": round(fit_score, 4),
         "all_scored": scored_pages,
         "error": None,
+        "main_answered": main_answered,
     }
+
+
+def apply_validation(c: dict, result: dict, ep_data: dict, now: str, *,
+                     via: str | None = None) -> bool:
+    """Write one validate_candidate() result into candidate `c` and `ep_data`;
+    True if anything changed.
+
+    via=None is EC2's own fetch: an answered research page clears an
+    entrypoint block. via="mini" is the Mini's pages: written the same way,
+    marked validation_via, and the block stays (EC2 itself is still refused).
+    """
+    if result.get("error") == "blocked":
+        return True                       # the block record changed
+    # A needs_playwright result also carries error="shell_html"/"no_nav_links"
+    # (for the log); it is a routing outcome, handled below, not a failure.
+    if result.get("error") and not result.get("needs_playwright"):
+        log.warning("Skipping %s due to error: %s", c["id"], result["error"])
+        return False
+    if via is None and result.get("main_answered"):
+        clear_block(c, "entrypoint")
+    elif via:
+        c["validation_via"] = via
+    # Shell-HTML / JS-only page detected during scoring: route to fetcher-
+    # synthesis without writing a misleading LOW-quality fit_score. The
+    # candidate hasn't been "evaluated" — it just couldn't be evaluated by
+    # httpx. Don't pollute its quality signal with that fact.
+    if result.get("needs_playwright"):
+        if c["status"] != "visitable":
+            set_status(c, "inaccessible")
+        c["needs_playwright"] = True
+        c["last_validated_at"] = now
+        # Note in candidate.notes for the human reading the queue
+        c["notes"] = (c.get("notes") or "") + (
+            f"\n[{now[:10]}] httpx shell ({result.get('shell_size', '?')} chars / "
+            f"{result.get('error', '?')}); routed to fetcher-synthesis."
+        )[-500:]  # cap notes growth
+        return True
+
+    # Only mark validated when at least one entrypoint was found.
+    # If scored_pages came back empty (main page fetch failed), keep
+    # status as "screened" so the fund is retried on the next run.
+    if not result["entrypoints"]:
+        log.warning("%s: no entrypoints found (fetch failed?), keeping status=%s",
+                    c["id"], c["status"])
+        return True
+
+    # Update candidate state — distinguish accessible vs inaccessible
+    # Never downgrade a manually-confirmed validated candidate
+    if c["status"] != "visitable":
+        set_status(c, "visitable" if c.get("is_publicly_accessible") else "inaccessible")
+    c["fit_score"] = result["fit_score"]
+    c["last_validated_at"] = now
+    # Clear stale needs_playwright flag if a previous run set it
+    c.pop("needs_playwright", None)
+
+    # Write to candidate_entrypoints.json (NEVER production)
+    if result["entrypoints"]:
+        rejected = [
+            {
+                "url": p["url"],
+                "final_score": p["final_score"],
+                "domain_score": p.get("domain_score"),
+                "path_score": p.get("path_score"),
+                "structure_score": p.get("structure_score"),
+                "gate_penalty": p.get("gate_penalty"),
+                "label": "bad",
+            }
+            for p in result.get("all_scored", [])
+            if p["final_score"] < SCORE_THRESHOLD
+        ]
+        ep_data["sources"][c["id"]] = {
+            "last_discovered_at": now,
+            "discovered_by": "discover_candidate_entrypoints",
+            "entrypoints": [
+                {
+                    "url": ep["url"],
+                    "final_score": ep["final_score"],
+                    "domain_score": ep.get("domain_score"),
+                    "path_score": ep.get("path_score"),
+                    "structure_score": ep.get("structure_score"),
+                    "gate_penalty": ep.get("gate_penalty"),
+                    "active": ep["active"],
+                }
+                for ep in result["entrypoints"]
+            ],
+            "rejected_pages": rejected,
+        }
+
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -374,87 +499,17 @@ def main() -> None:
         if args.fund and c["id"] != args.fund:
             continue
 
-        result = validate_candidate(c, weights, dry_run=args.dry_run)
+        on_block = None if args.dry_run else (
+            lambda b, c=c: record_block(c, "entrypoint", b["http_status"], b["title"], b["url"],
+                                        kind="page", urls=[b["url"]]))
+        result = validate_candidate(c, weights, dry_run=args.dry_run, on_block=on_block)
         print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
-
-        # A needs_playwright result also carries error="shell_html"/"no_nav_links"
-        # (for the log); it is a routing outcome, handled below, not a failure.
-        if result.get("error") and not result.get("needs_playwright"):
-            log.warning("Skipping %s due to error: %s", c["id"], result["error"])
-            continue
 
         now = datetime.now(BJT).isoformat()
 
         if not args.dry_run:
-            # Shell-HTML / JS-only page detected during scoring: route to fetcher-
-            # synthesis without writing a misleading LOW-quality fit_score. The
-            # candidate hasn't been "evaluated" — it just couldn't be evaluated by
-            # httpx. Don't pollute its quality signal with that fact.
-            if result.get("needs_playwright"):
-                if c["status"] != "visitable":
-                    set_status(c, "inaccessible")
-                c["needs_playwright"] = True
-                c["last_validated_at"] = now
-                # Note in candidate.notes for the human reading the queue
-                c["notes"] = (c.get("notes") or "") + (
-                    f"\n[{now[:10]}] httpx shell ({result.get('shell_size', '?')} chars / "
-                    f"{result.get('error', '?')}); routed to fetcher-synthesis."
-                )[-500:]  # cap notes growth
+            if apply_validation(c, result, ep_data, now):
                 updated_count += 1
-                continue
-
-            # Only mark validated when at least one entrypoint was found.
-            # If scored_pages came back empty (main page fetch failed), keep
-            # status as "screened" so the fund is retried on the next run.
-            if not result["entrypoints"]:
-                log.warning("%s: no entrypoints found (fetch failed?), keeping status=%s",
-                            c["id"], c["status"])
-                updated_count += 1
-                continue
-
-            # Update candidate state — distinguish accessible vs inaccessible
-            # Never downgrade a manually-confirmed validated candidate
-            if c["status"] != "visitable":
-                set_status(c, "visitable" if c.get("is_publicly_accessible") else "inaccessible")
-            c["fit_score"] = result["fit_score"]
-            c["last_validated_at"] = now
-            # Clear stale needs_playwright flag if a previous run set it
-            c.pop("needs_playwright", None)
-
-            # Write to candidate_entrypoints.json (NEVER production)
-            if result["entrypoints"]:
-                rejected = [
-                    {
-                        "url": p["url"],
-                        "final_score": p["final_score"],
-                        "domain_score": p.get("domain_score"),
-                        "path_score": p.get("path_score"),
-                        "structure_score": p.get("structure_score"),
-                        "gate_penalty": p.get("gate_penalty"),
-                        "label": "bad",
-                    }
-                    for p in result.get("all_scored", [])
-                    if p["final_score"] < SCORE_THRESHOLD
-                ]
-                ep_data["sources"][c["id"]] = {
-                    "last_discovered_at": now,
-                    "discovered_by": "discover_candidate_entrypoints",
-                    "entrypoints": [
-                        {
-                            "url": ep["url"],
-                            "final_score": ep["final_score"],
-                            "domain_score": ep.get("domain_score"),
-                            "path_score": ep.get("path_score"),
-                            "structure_score": ep.get("structure_score"),
-                            "gate_penalty": ep.get("gate_penalty"),
-                            "active": ep["active"],
-                        }
-                        for ep in result["entrypoints"]
-                    ],
-                    "rejected_pages": rejected,
-                }
-
-            updated_count += 1
         else:
             log.info("[DRY RUN] Would validate %s: fit_score=%.3f, entrypoints=%d",
                      c["id"], result["fit_score"], len(result["entrypoints"]))

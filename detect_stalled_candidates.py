@@ -70,6 +70,9 @@ def find_stalled(candidates: list[dict], threshold_days: int) -> list[dict]:
     for candidates that should be auto-routed."""
     actions = []
     for c in candidates:
+        if c.get("mini_request"):
+            # Waiting for the Mini (DISCOVERY-FALLBACK §4.1②): not stuck.
+            continue
         days = days_since(c)
         if days is None or days < threshold_days:
             continue

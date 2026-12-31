@@ -43,6 +43,8 @@ def test_validate_routes_shell_html_to_needs_playwright(monkeypatch):
     }
     # Simulate httpx returning a 2367-char shell (matches real franklin-templeton)
     monkeypatch.setattr(disc, "fetch_page", lambda url: "<html><body>shell</body></html>" * 30)
+    # The research page goes through fetch_page_status (keeps status for blocks, DISCOVERY-FALLBACK §4.2).
+    monkeypatch.setattr(disc, "fetch_page_status", lambda url: (200, disc.fetch_page(url), ""))
     weights = {}
     result = disc.validate_candidate(candidate, weights, dry_run=True)
     assert result["needs_playwright"] is True
@@ -60,6 +62,8 @@ def test_validate_routes_no_nav_links_to_needs_playwright(monkeypatch):
     }
     big_html = "<html><body>" + ("<p>filler</p>" * 1000) + "</body></html>"
     monkeypatch.setattr(disc, "fetch_page", lambda url: big_html)
+    # The research page goes through fetch_page_status (keeps status for blocks, DISCOVERY-FALLBACK §4.2).
+    monkeypatch.setattr(disc, "fetch_page_status", lambda url: (200, disc.fetch_page(url), ""))
     monkeypatch.setattr(disc, "extract_nav_links", lambda *a, **k: [])
     monkeypatch.setattr(disc, "score_candidate_page",
                         lambda *a, **k: {"url": candidate["research_url"], "final_score": 0.4})
@@ -80,6 +84,8 @@ def test_validate_normal_path_does_not_set_needs_playwright(monkeypatch):
     big_html = "<html><body>" + ("<a href='/article-x'>link with padding text</a>" * 200) + "</body></html>"
     assert len(big_html) > disc.SHELL_HTML_THRESHOLD, "test fixture must exceed shell threshold"
     monkeypatch.setattr(disc, "fetch_page", lambda url: big_html)
+    # The research page goes through fetch_page_status (keeps status for blocks, DISCOVERY-FALLBACK §4.2).
+    monkeypatch.setattr(disc, "fetch_page_status", lambda url: (200, disc.fetch_page(url), ""))
     monkeypatch.setattr(disc, "extract_nav_links",
                         lambda *a, **k: [{"url": f"https://x.example.com/a/{i}", "label": "x"}
                                          for i in range(5)])

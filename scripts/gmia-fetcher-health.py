@@ -1678,9 +1678,12 @@ def load_validated_candidates() -> list[dict]:
         return []
     data = json.loads(CANDIDATES_FILE.read_text())
     in_trial = _active_trial_ids()
+    # A candidate with an open access_block is refused to EC2 and waits for
+    # the Mini trial; probing it would only fail every night (DISCOVERY-FALLBACK §4.2).
     return [
         c for c in data
         if c.get("status") == "visitable" and c.get("id") not in in_trial
+        and not c.get("access_block")
     ]
 
 

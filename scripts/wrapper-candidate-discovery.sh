@@ -552,6 +552,14 @@ body_sections = (
     + section("🔴", "Rejected", "不适合纳入 pipeline", rejected, "#57606a")
 )
 
+# Mini 代办 (DISCOVERY-FALLBACK §4.1⑤): handles its own errors, never the mail's.
+try:
+    from candidate_assist_report import mini_section
+    body_sections = mini_section(candidates, repo / "data" / "candidate-assist",
+                                 now_dt.date()) + body_sections
+except Exception as exc:
+    print(f"WARNING: Mini 代办 section skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+
 push_failed = os.environ.get("PUSH_FAILED", "")
 push_banner = "" if not push_failed else (
     '<div style="background:#ffebe9;border:1px solid #cf222e;border-radius:6px;padding:8px 14px;'

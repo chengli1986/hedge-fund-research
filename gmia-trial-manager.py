@@ -1003,6 +1003,10 @@ def get_trial_queue(state: dict) -> list[dict]:
             continue
         if c["id"] in active_ids:
             continue
+        if c.get("access_block"):
+            # EC2 is refused by this site: a trial here would be refused too.
+            # It waits for the Mini trial (DISCOVERY-FALLBACK §4.2, phase 2).
+            continue
         queue.append(c)
 
     label_score = {"HIGH": 1.0, "MEDIUM": 0.5}

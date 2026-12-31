@@ -47,7 +47,8 @@ BATCH_ID_RE = re.compile(r"\AB-S\d{8}-\d{2}-(main|recovery)-\d{2}\Z")
 CONTENT_NAME_RE = re.compile(r"\A[0-9a-f]{16}\.txt\Z")
 RUN_ID_RE = re.compile(r"\A\d{8}T\d{6}Z\Z")
 REPORT_TASKS = ("gmia-fetch", "gmia-nightly-test", "gmia-fetcher-health",
-                "gmia-content-audit", "gmia-ab-gate")
+                "gmia-content-audit", "gmia-ab-gate",
+                "gmia-candidate-assist")
 
 MAX_BATCH_BYTES = 256 * 1024 * 1024
 MAX_BATCH_FILES = 20000
@@ -182,6 +183,7 @@ REQUIRED_ON_SUCCESS = {
     "gmia-fetcher-health": ("site-probe.json",),
     "gmia-ab-gate": ("ab-gate.jsonl",),
     "gmia-content-audit": ("content-audit-*.json|baseline/*.txt",),
+    "gmia-candidate-assist": ("assist.json",),
 }
 
 
