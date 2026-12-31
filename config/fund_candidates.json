@@ -7142,7 +7142,7 @@
     "name": "GQG Partners",
     "homepage_url": "https://gqg.com",
     "source": "manual",
-    "status": "discovered",
+    "status": "inaccessible",
     "strategy_tags": [
       "equity",
       "macro",
@@ -7203,9 +7203,30 @@
         "path": "insights/always-evolving"
       }
     ],
-    "status_since": "2026-12-30T09:04:13.195865+08:00",
+    "status_since": "2026-12-31T09:03:07.865657+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-30T09:04:00.343993+08:00",
-    "added_at": "2026-12-30"
+    "added_at": "2026-12-30",
+    "is_publicly_accessible": false,
+    "has_article_index": false,
+    "last_screened_at": "2026-12-31T09:03:03.163304+08:00",
+    "screening_signals": {
+      "status_code": 200,
+      "has_password_input": false,
+      "login_marker_count": 1,
+      "article_tags": 1,
+      "time_tags": 0,
+      "date_patterns": 5,
+      "h2_tags": 1,
+      "article_signals": 1
+    },
+    "screening_reason": "Insufficient article index signals",
+    "fit_score": 0.75,
+    "last_validated_at": "2026-12-31T09:03:07.865631+08:00",
+    "last_deep_analyzed_at": "2026-12-31T01:03:39Z",
+    "quality": "MEDIUM",
+    "quality_score": 0.62,
+    "topics": "equity, growth, AI, macro",
+    "notes": "Dated insights, ~biweekly; short bullish pieces"
   }
 ]
