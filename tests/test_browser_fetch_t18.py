@@ -304,6 +304,69 @@ def test_a_child_that_fails_raises_a_connection_error(tmp_path):
                  _child_cmd=[sys.executable, "-c", "import sys; sys.exit(3)"])
 
 
+# ------------------------------------------------------------------ probe() (Mini candidate assist, fake child)
+
+# A stand-in child that writes what the real one would: meta.json and body.bin
+# in the output directory, which a test's stand-in gets as its last argument.
+_WRITING_CHILD = r"""
+import pathlib, sys
+d = pathlib.Path(sys.argv[-1])
+(d / "body.bin").write_bytes(sys.argv[2].encode())
+(d / "meta.json").write_text(sys.argv[1])
+"""
+
+
+def _writing_child(meta: dict, body: str) -> list[str]:
+    import json
+    return [sys.executable, "-c", _WRITING_CHILD, json.dumps(meta), body]
+
+
+_BLOCK_META = {"status": 200, "url": "https://doubleline.com/x", "block": "Just a moment...",
+               "headers": [["content-type", "text/html; charset=utf-8"]],
+               "redirects": [{"status": 301, "url": "http://doubleline.com/x"}]}
+_BLOCK_BODY = "<html><head><title>Just a moment...</title></head></html>"
+
+
+def test_probe_returns_a_block_page_instead_of_raising():
+    got = bf.probe("http://doubleline.com/x", timeout=20,
+                   _child_cmd=_writing_child(_BLOCK_META, _BLOCK_BODY))
+    assert got == {"http_status": 200, "final_url": "https://doubleline.com/x",
+                   "content_type": "text/html; charset=utf-8", "title": "Just a moment...",
+                   "block_title": "Just a moment...",
+                   "redirects": [{"status": 301, "url": "http://doubleline.com/x"}],
+                   "body": _BLOCK_BODY.encode()}
+
+
+def test_probe_of_an_ordinary_page():
+    meta = {"status": 404, "url": "https://doubleline.com/gone", "headers": []}
+    got = bf.probe("https://doubleline.com/gone", timeout=20,
+                   _child_cmd=_writing_child(meta, "<title>Not here &amp; gone</title>"))
+    assert got["http_status"] == 404 and got["final_url"] == "https://doubleline.com/gone"
+    assert got["title"] == "Not here & gone" and got["block_title"] == ""
+    assert got["content_type"] is None and got["redirects"] == []
+
+
+def test_fetch_still_refuses_the_same_block_page():
+    with pytest.raises(requests.exceptions.ConnectionError, match="block page"):
+        bf.fetch("http://doubleline.com/x", timeout=20,
+                 _child_cmd=_writing_child(_BLOCK_META, _BLOCK_BODY))
+
+
+def test_fetch_still_returns_a_response_for_a_page():
+    meta = {"status": 200, "url": "https://doubleline.com/p", "headers": [["Content-Type", "text/html"]]}
+    r = bf.fetch("https://doubleline.com/p", timeout=20, _child_cmd=_writing_child(meta, "<p>hi</p>"))
+    assert isinstance(r, requests.Response) and r.status_code == 200 and r.content == b"<p>hi</p>"
+
+
+def test_probe_times_out_and_fails_like_fetch(tmp_path):
+    with pytest.raises(requests.exceptions.Timeout):
+        bf.probe("https://doubleline.com/", timeout=2,
+                 _child_cmd=[sys.executable, "-c", "import time; time.sleep(60)"])
+    with pytest.raises(requests.exceptions.ConnectionError):
+        bf.probe("https://doubleline.com/", timeout=10,
+                 _child_cmd=[sys.executable, "-c", "import sys; sys.exit(3)"])
+
+
 # ------------------------------------------------------------------ the real child against a local server
 
 _PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
@@ -422,6 +485,20 @@ def test_a_block_page_served_with_200_fails_instead_of_reaching_the_parser(serve
     """T18-02: an uncleared challenge or a denial page is a failed fetch, not an empty listing."""
     with pytest.raises(requests.exceptions.ConnectionError, match="(?i)block page.*HTTP 200"):
         bf.fetch(server + path, timeout=60)
+
+
+def test_probe_reports_the_redirect_chain_oldest_first(server, real_child):
+    got = bf.probe(server + "/redirect", timeout=60)
+    assert got["http_status"] == 200 and got["final_url"] == server + "/page"
+    assert got["redirects"] == [{"status": 302, "url": server + "/redirect"}]
+    assert got["title"] == "Hi" and got["block_title"] == ""
+    assert got["content_type"].startswith("text/html") and "café".encode() in got["body"]
+
+
+def test_probe_hands_back_a_200_block_page(server, real_child):
+    got = bf.probe(server + "/denied200", timeout=60)
+    assert got["http_status"] == 200 and got["block_title"] == "Access Denied"
+    assert got["redirects"] == []
 
 
 def test_a_challenge_that_clears_itself_returns_the_final_page(server, real_child):

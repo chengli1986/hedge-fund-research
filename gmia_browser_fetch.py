@@ -17,6 +17,10 @@ nesting with a Playwright source or across Stage 1b's threads), and on a
 timeout it kills the child's whole process tree -- Chromium included, which
 Playwright starts in a process group of its own.
 
+probe() runs the same child for the Mini's candidate assist and hands back
+block pages and the redirect chain instead of raising (DISCOVERY-FALLBACK.md
+§4.1③).
+
 The user's floor holds: no user agent, viewport, headers, init script,
 cookies or stored session are set; a challenge is only waited for, never
 clicked or solved; one navigation per call, no reload, no retry.
@@ -136,9 +140,44 @@ def fetch(url: str, timeout: float = FETCH_TIMEOUT_S, *, _child_cmd: list[str] |
     """
     import requests
 
+    meta, body = _run_child(url, timeout, _child_cmd)
+    if meta.get("block") and int(meta["status"]) < 400:
+        # An uncleared challenge or a denial page answered 200: a failed
+        # fetch, not an empty listing for the parser (T18-02).
+        raise requests.exceptions.ConnectionError(
+            f"browser fetch of {url}: block page {meta['block']!r} (HTTP {meta['status']})")
+    return build_response(meta, body, url)
+
+
+def probe(url: str, timeout: float = FETCH_TIMEOUT_S, *,
+          _child_cmd: list[str] | None = None) -> dict:
+    """What one navigation to `url` got, for the Mini's candidate assist
+    (DISCOVERY-FALLBACK.md §4.1③): the main document's raw bytes, status,
+    final URL, Content-Type, <title> and redirect chain (oldest first).
+
+    The same child and floor as fetch(), but a block page comes back with
+    `block_title` set instead of raising. Timeouts and child failures raise
+    as in fetch().
+    """
+    import status_util
+
+    meta, body = _run_child(url, timeout, _child_cmd)
+    r = build_response(meta, body, url)
+    return {"http_status": r.status_code, "final_url": r.url,
+            "content_type": r.headers.get("Content-Type"), "title": status_util.page_title(body),
+            "block_title": meta.get("block") or "", "redirects": meta.get("redirects") or [],
+            "body": body}
+
+
+def _run_child(url: str, timeout: float, child_cmd: list[str] | None) -> tuple[dict, bytes]:
+    """(meta, body) of one navigation in a child process. A test's stand-in
+    child (`child_cmd`) gets the output directory as its last argument."""
+    import requests
+
     with tempfile.TemporaryDirectory(prefix="gmia-browser-") as d:
-        cmd = _child_cmd or [sys.executable, str(Path(__file__).resolve()), "--child", url, d,
-                             str(max(5.0, timeout - 5.0)), str(CHALLENGE_WAIT_S)]
+        cmd = [*child_cmd, d] if child_cmd else [
+            sys.executable, str(Path(__file__).resolve()), "--child", url, d,
+            str(max(5.0, timeout - 5.0)), str(CHALLENGE_WAIT_S)]
         errp = Path(d) / "stderr.txt"
         with open(errp, "wb") as err:
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -155,13 +194,7 @@ def fetch(url: str, timeout: float = FETCH_TIMEOUT_S, *, _child_cmd: list[str] |
             tail = errp.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
             raise requests.exceptions.ConnectionError(
                 f"browser fetch of {url} failed (exit {rc}): {' | '.join(tail)[:300]}")
-        meta = json.loads(meta_p.read_text(encoding="utf-8"))
-        if meta.get("block") and int(meta["status"]) < 400:
-            # An uncleared challenge or a denial page answered 200: a failed
-            # fetch, not an empty listing for the parser (T18-02).
-            raise requests.exceptions.ConnectionError(
-                f"browser fetch of {url}: block page {meta['block']!r} (HTTP {meta['status']})")
-        return build_response(meta, body_p.read_bytes(), url)
+        return json.loads(meta_p.read_text(encoding="utf-8")), body_p.read_bytes()
 
 
 # ------------------------------------------------------------------ child side
@@ -199,6 +232,21 @@ def _block_title(body: bytes) -> str:
         return ""
     title = html.unescape(m.group(1).decode("utf-8", "replace")).strip()
     return title if any(t in title.lower() for t in _BLOCK_TITLES) else ""
+
+
+def _redirects(resp) -> list[dict]:
+    """The redirect hops that led to `resp`, oldest first: [{"status", "url"}]."""
+    hops = []
+    req = resp.request.redirected_from
+    while req is not None:
+        try:
+            hop = req.response()
+            status = hop.status if hop is not None else None
+        except Exception:
+            status = None
+        hops.append({"status": status, "url": req.url})
+        req = req.redirected_from
+    return hops[::-1]
 
 
 def _is_challenge(page) -> bool:
@@ -253,7 +301,8 @@ def _child(url: str, out_dir: str, budget_s: float, challenge_wait_s: float) -> 
         else:
             raise RuntimeError(f"no main document for {url}")
         meta = {"status": resp.status, "reason": resp.status_text, "url": resp.url,
-                "headers": [[h["name"], h["value"]] for h in resp.headers_array()]}
+                "headers": [[h["name"], h["value"]] for h in resp.headers_array()],
+                "redirects": _redirects(resp)}
         blocked = "" if downloads else _block_title(body)
         if blocked:
             meta["block"] = blocked
