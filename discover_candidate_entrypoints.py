@@ -35,7 +35,8 @@ from entrypoint_scorer import (
     score_final_with_weights,
 )
 from discover_entrypoints import extract_nav_links
-from status_util import clear_block, is_block, page_title, record_block, set_status
+from status_util import (clear_block, is_block, page_title, record_block, set_status,
+                         waiting_on_mini)
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent
@@ -291,6 +292,13 @@ def validate_candidate(candidate: dict, weights: dict, dry_run: bool = False, *,
                             fund_id, status)
                 return {"id": fund_id, "entrypoints": [], "fit_score": 0.0,
                         "error": "blocked", "blocked": blocked}
+        elif main_html is None and waiting_on_mini(candidate, "entrypoint"):
+            # Timeout / 5xx while the Mini's answer is due: change nothing
+            # (no homepage crawl either); only a 2xx answer ends the wait.
+            log.warning("  %s: research page gave no answer (HTTP %s) while the Mini's is due",
+                        fund_id, status)
+            return {"id": fund_id, "entrypoints": [], "fit_score": 0.0,
+                    "error": "waiting_for_mini"}
     else:
         get = fetch
         main_html = get(research_url)

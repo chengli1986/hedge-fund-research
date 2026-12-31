@@ -35,7 +35,7 @@ import discover_candidate_entrypoints as dce  # noqa: E402
 import discover_fund_sites as dfs  # noqa: E402
 import screen_fund_candidates as sfc  # noqa: E402
 from entrypoint_scorer import load_weights  # noqa: E402
-from status_util import (BJT, MAX_MINI_NIGHTS, decode_html, pending_request,  # noqa: E402
+from status_util import (BJT, MAX_MINI_NIGHTS, decode_html, is_block, pending_request,  # noqa: E402
                          tag_note, write_json_atomic)
 
 log = logging.getLogger("apply_candidate_assist")
@@ -113,6 +113,13 @@ def apply_run(run_id: str, run_dir: Path, assist: dict, candidates: list[dict], 
                      res.get("request_id"))
             continue
         outcome = res.get("outcome")
+        arts = res.get("articles") or []
+        if (outcome == "answered" and req.get("kind") == "article_texts" and arts
+                and not any(a.get("text_file") for a in arts)
+                and any(is_block(a.get("http_status"), a.get("block_title") or "") for a in arts)):
+            # The research page opened, every sampled article was refused:
+            # nothing to score from (code review 1/3 #3).
+            outcome = "blocked"
         entry = {"candidate_id": c["id"], "stage": req.get("stage"), "kind": req.get("kind"),
                  "outcome": outcome, "run_id": run_id}
         if outcome == "answered":

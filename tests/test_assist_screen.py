@@ -111,3 +111,19 @@ def test_mini_result_keeps_the_block_and_marks_via():
     sfc.apply_screen(c, sfc.screen_from_mini(page, GOOD), NOW, via="mini")
     assert c["status"] == "screened" and c["screening_signals"]["via"] == "mini"
     assert c["access_block"]["stage"] == "screen"      # EC2 itself is still refused
+
+
+PENDING = {"id": "acme:screen:t", "kind": "page", "stage": "screen", "urls": [URL],
+           "requested_at": NOW, "attempts": 1, "counted_days": ["2026-12-31"]}
+OPEN_BLOCK = {"stage": "screen", "http_status": 403, "block_title": None, "url": URL, "at": NOW}
+
+
+def test_while_a_request_waits_a_5xx_or_timeout_changes_nothing():
+    """Review 1/3 #1: only EC2's own 2xx answer ends the wait."""
+    for res in (fetched(503, "oops"),
+                {"id": "acme", "passed": False, "reason": "Fetch error: timed out",
+                 "signals": {}, "error": "timed out"}):
+        c = cand(access_block=dict(OPEN_BLOCK), mini_request=copy.deepcopy(PENDING))
+        before = copy.deepcopy(c)
+        assert sfc.apply_screen(c, res, NOW) is False
+        assert c == before

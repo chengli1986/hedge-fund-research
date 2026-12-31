@@ -51,11 +51,13 @@ def _texts(base: Path, req: dict) -> dict:
     for r in assist.get("requests") or []:
         if r.get("request_id") == req.get("id"):
             rel = Path(res["dir"])
-            index = (r.get("index") or {}).get("body_file")
-            return {"index_html": str(rel / index) if index else None,
+
+            def local(name):
+                return str(rel / name) if name and (base / rel / name).is_file() else None
+            return {"index_html": local((r.get("index") or {}).get("body_file")),
                     "links": r.get("links") or [],
                     "articles": [{**{k: a.get(k) for k in ("url", "title", "date")},
-                                  "text": str(rel / a["text_file"]) if a.get("text_file") else None}
+                                  "text": local(a.get("text_file"))}
                                  for a in r.get("articles") or []]}
     return {}
 
@@ -85,8 +87,10 @@ def main(argv: list[str] | None = None, base: Path = BASE_DIR) -> int:
         if not is_block(args.http_status, args.title):
             print("not a refusal (only 403, 429 or a block page are); nothing recorded")
             return 2
+        # article_texts opens the research page; the refused URL (often a
+        # sampled article) is kept on the block (code review 1/3 #2).
         held = record_block(cand, "agent", args.http_status, args.title, args.url,
-                            kind="article_texts", urls=[args.url],
+                            kind="article_texts", urls=[cand.get("research_url") or args.url],
                             in_trial=_in_trial(base, args.id))
         write_json_atomic(path, candidates)
         print(json.dumps({"held": held, "mini_request": pending_request(cand)},

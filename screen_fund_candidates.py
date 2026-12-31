@@ -25,7 +25,8 @@ from urllib.parse import urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from status_util import clear_block, is_block, page_title, record_block, set_status
+from status_util import (clear_block, is_block, page_title, record_block, set_status,
+                         waiting_on_mini)
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent
@@ -312,6 +313,13 @@ def apply_screen(c: dict, result: dict, now: str, *, via: str | None = None) -> 
         result = {"passed": False, "reason": f"Refused (HTTP {blocked['http_status']})",
                   "signals": {"status_code": blocked["http_status"]}, "error": None,
                   "defunct": None}
+
+    status = (result.get("signals") or {}).get("status_code")
+    if (via is None and not blocked and waiting_on_mini(c, "screen")
+            and (result.get("error") or not (isinstance(status, int) and 200 <= status < 300))):
+        log.warning("%s: screening got no answer (%s) while the Mini's is due; unchanged",
+                    c["id"], result.get("error") or f"HTTP {status}")
+        return False
 
     if result.get("error"):
         log.warning("Screening failed for %s: %s", c["id"], result["error"])

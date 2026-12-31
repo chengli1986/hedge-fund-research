@@ -124,3 +124,22 @@ def test_mini_result_keeps_the_block(monkeypatch):
                            "url": RESEARCH, "at": NOW})
     run(c, fetch=PAGES.get, via="mini")
     assert c["status"] == "visitable" and c["access_block"]["stage"] == "entrypoint"
+
+
+def test_while_a_request_waits_a_5xx_or_timeout_changes_nothing(monkeypatch):
+    """Review 1/3 #1: a 503 research page must not let the homepage crawl
+    move the candidate on while the Mini's answer is still due."""
+    for status in (503, None):
+        monkeypatch.setattr(dce, "fetch_page_status", lambda url, s=status: (s, None, ""))
+        monkeypatch.setattr(dce, "fetch_page", lambda url: PAGES.get(url))
+        c = cand(homepage_url="https://www.acme.com/",
+                 access_block={"stage": "entrypoint", "http_status": 403, "block_title": None,
+                               "url": RESEARCH, "at": NOW},
+                 mini_request={"id": "x", "kind": "page", "stage": "entrypoint",
+                               "urls": [RESEARCH], "requested_at": NOW, "attempts": 1,
+                               "counted_days": []})
+        before = copy.deepcopy(c)
+        ep = {"sources": {}}
+        res = dce.validate_candidate(c, WEIGHTS, on_block=hold(c))
+        assert dce.apply_validation(c, res, ep, NOW) is False
+        assert c == before and ep == {"sources": {}}

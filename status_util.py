@@ -159,6 +159,13 @@ def pending_request(candidate: dict) -> dict | None:
     return r if isinstance(r, dict) else None
 
 
+def waiting_on_mini(candidate: dict, stage: str) -> bool:
+    """True while a Mini request for `stage` is open: only EC2's own 2xx answer
+    may end it (DISCOVERY-FALLBACK §4.1②; code review 1/3 #1)."""
+    r = pending_request(candidate)
+    return bool(r and r.get("stage") == stage)
+
+
 def record_block(candidate: dict, stage: str, http_status: int | None, title: str, url: str,
                  *, kind: str, urls: list[str], now: str | None = None,
                  in_trial: bool = False) -> bool:

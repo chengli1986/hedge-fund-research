@@ -279,3 +279,21 @@ def test_an_answer_that_does_not_move_the_step_is_not_asked_again(tmp_path, monk
     assert result.get("error") != "blocked" and "mini_request" not in c
     assert aca.dce.apply_validation(c, result, {"sources": {}}, "now") is True
     assert c["status"] == "screened"
+
+
+def test_index_answered_but_every_sampled_article_refused_counts_a_night(tmp_path):
+    """Review 1/3 #3: no readable article text is not a result to score from."""
+    c = {"id": "acme", "name": "Acme", "status": "visitable", "research_url": RESEARCH,
+         "access_block": block("agent"), "mini_request": request("agent", kind="article_texts")}
+    res = {"candidate_id": "acme", "request_id": f"acme:agent:{T0}", "kind": "article_texts",
+           "stage": "agent", "outcome": "answered",
+           "index": {"url": RESEARCH, "http_status": 200, "body_file": "files/acme/p0.html"},
+           "links": [{"url": RESEARCH + "/a", "title": "t", "date": "2026-12-20"}],
+           "articles": [{"url": RESEARCH + "/a", "http_status": 403, "block_title": "",
+                         "text_file": None, "chars": 0}]}
+    base = setup(tmp_path, c, [("20261230T211000Z", assist("2026-12-31", [res]),
+                                {"files/acme/p0.html": GOOD})])
+    summary = aca.run(base, now=NOW)
+    r = cands(base)[0]["mini_request"]
+    assert "result" not in r and r["attempts"] == 1
+    assert summary["counted"][0]["outcome"] == "blocked"
