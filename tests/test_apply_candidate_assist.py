@@ -251,3 +251,31 @@ def test_no_run_ever_filed_still_turns_overdue(tmp_path):
     summary = aca.run(tmp_path, now=datetime(2027, 1, 2, 9, 3, tzinfo=BJT))
     assert summary["overdue"] is True and summary["runs"] == []
     assert cands(tmp_path)[0]["mini_request"]["attempts"] == 0
+
+
+def test_an_answer_that_does_not_move_the_step_is_not_asked_again(tmp_path, monkeypatch):
+    """Stage 0 uses the Mini's entrypoint pages, no entrypoint scores; Stage 3
+    of the same run is refused again: the original rule (stay screened, retry
+    on EC2) runs and no new Mini request opens."""
+    links = "".join(f'<li><a href="/careers/job-{i}">Job opening {i}</a></li>' for i in range(6))
+    shell = (f"<html><head><title>Careers</title></head><body><nav><ul>{links}</ul></nav>"
+             f"<p>{'filler text ' * 600}</p></body></html>")
+    c = {"id": "acme", "name": "Acme", "status": "screened", "research_url": RESEARCH,
+         "official_domain": "www.acme.com", "is_publicly_accessible": True,
+         "access_block": block("entrypoint"), "mini_request": request("entrypoint")}
+    base = setup(tmp_path, c, [("20261230T211000Z", assist("2026-12-31", [
+        page_result("entrypoint")]), {"files/acme/p0.html": shell})])
+    monkeypatch.setattr(aca.dce, "score_candidate_page",                # every page below 0.5
+                        lambda url, *a, **k: {"url": url, "final_score": 0.2})
+    aca.run(base, now=NOW)
+    c = cands(base)[0]
+    assert c["status"] == "screened" and not c.get("fit_score")       # the step did not move on
+    assert "mini_request" not in c and c["access_block"]["mini_result"]["outcome"] == "answered"
+    monkeypatch.setattr(aca.dce, "fetch_page_status", lambda url: (403, None, "Forbidden"))
+    monkeypatch.setattr(aca.dce, "fetch_page", lambda url: None)
+    on_block = lambda b: aca.dce.record_block(c, "entrypoint", b["http_status"], b["title"],  # noqa: E731
+                                              b["url"], kind="page", urls=[b["url"]])
+    result = aca.dce.validate_candidate(c, {}, on_block=on_block)
+    assert result.get("error") != "blocked" and "mini_request" not in c
+    assert aca.dce.apply_validation(c, result, {"sources": {}}, "now") is True
+    assert c["status"] == "screened"

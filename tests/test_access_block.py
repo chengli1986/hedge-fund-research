@@ -105,3 +105,21 @@ def test_pending_request():
     assert su.pending_request(c) is None
     su.record_block(c, "screen", 403, "", "u", kind="page", urls=["u"], now=NOW)
     assert su.pending_request(c)["stage"] == "screen"
+
+
+def test_a_step_the_mini_already_answered_is_not_requested_again():
+    """DISCOVERY-FALLBACK §4.1② (12-31): the Mini's answer was used but the
+    step did not move on (no research page, no entrypoint). EC2 refused again
+    at the same step: block updated, no new request, the original rule runs
+    -- otherwise the Mini would open the site every night and the seed's
+    stall routing would never fire."""
+    c = {"id": "acme", "status": "seed",
+         "access_block": {"stage": "discover", "http_status": 403, "block_title": None,
+                          "url": "u", "at": "t",
+                          "mini_result": {"run_id": "r", "outcome": "answered", "at": "t"}}}
+    held = su.record_block(c, "discover", 403, "", "u", kind="page", urls=["u"])
+    assert held is False and "mini_request" not in c
+    assert c["access_block"]["mini_result"]["run_id"] == "r"
+    # Another step is a new block: the Mini is asked again.
+    assert su.record_block(c, "screen", 403, "", "u", kind="page", urls=["u"]) is True
+    assert c["mini_request"]["stage"] == "screen"

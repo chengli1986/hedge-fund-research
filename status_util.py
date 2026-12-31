@@ -167,20 +167,26 @@ def record_block(candidate: dict, stage: str, http_status: int | None, title: st
     Returns True when the step must hold (a request is open, so the caller
     writes no result, changes no status and counts no failure), False when
     the caller goes on with its original rule: the candidate is in a trial
-    (block recorded only), or the Mini already tried this step for 3 nights.
+    (block recorded only), the Mini already tried this step for 3 nights, or
+    the Mini already answered this step (its pages were used; the step did
+    not move on, so asking again would only reopen the site every night).
     A second block keeps the open request and its attempts.
     """
     now = now or now_iso()
     old = candidate.get("access_block") if isinstance(candidate.get("access_block"), dict) else {}
     block = {"stage": stage, "http_status": http_status, "block_title": block_title(title) or None,
              "url": url, "at": now}
-    exhausted = bool(old.get("mini_exhausted")) and old.get("stage") == stage
+    same = old.get("stage") == stage
+    exhausted = bool(old.get("mini_exhausted")) and same
     if exhausted:
         block["mini_exhausted"] = True
+    answered = old.get("mini_result") if same else None
+    if answered:
+        block["mini_result"] = answered
     candidate["access_block"] = block
     if pending_request(candidate):
         return True
-    if in_trial or exhausted:
+    if in_trial or exhausted or answered:
         return False
     candidate["mini_request"] = {"id": f"{candidate['id']}:{stage}:{now}", "kind": kind,
                                  "stage": stage, "urls": list(urls), "requested_at": now,

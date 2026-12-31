@@ -438,3 +438,15 @@ def test_a_request_already_answered_is_not_opened_again(night):
     c["mini_request"]["result"] = {"run_id": "20261230T211000Z", "dir": "data/candidate-assist/x"}
     a = night.run([c])
     assert a["requests"] == [] and night.calls == []
+
+
+def test_an_entrypoint_after_a_night_of_backfills_waits_for_the_next_night(night):
+    """Known limit (DISCOVERY-FALLBACK §7): an entrypoint reserves 6 x 4 MiB;
+    after ~5 MiB of backfills it does not fit and moves to the next night."""
+    for i in range(6):
+        night.pages[f"https://www.b{i}.com/insights"] = {"body": b"x" * (900 * 1024)}
+    a = night.run([cand(f"b{i}", stage="backfill", kind="article_texts",
+                        at=f"2026-12-30T09:0{i}:00+08:00") for i in range(6)]
+                  + [cand("ep", stage="entrypoint", at="2026-12-29T09:00:00+08:00")])
+    assert by_id(a)["ep"]["outcome"] == "not_run" and a["stopped"] == "attachments"
+    assert all(by_id(a)[f"b{i}"]["outcome"] == "answered" for i in range(6))
