@@ -1,6 +1,6 @@
 # 任务书：Mini 做「发现新基金」的后备（被拦的环节交给 Mini 闭环完成）
 
-版本 v0.4.1（2026-12-30，MINI-WEBDEV）。基于 main 2ca695d。v0.1–v0.3 的设计已撤回，审核记录保留在 §10。
+版本 v0.5（2026-12-30，MINI-WEBDEV）。基于 main 2ca695d。v0.1–v0.3 的设计已撤回，审核记录保留在 §10。
 
 ## §0 当前进度
 - **12-30（MINI-WEBDEV）**：
@@ -12,8 +12,8 @@
   - 被拦时这一步保持原状态，停滞检测跳过挂着请求的候选（否则初筛 403 当场就被找入口改成 inaccessible）；
   - 第 1 期救回的候选不进 EC2 试运行；
   - 附件上限低于接收端上限。
-  - **审 1/3 进行中。**
-- **下一步**：审完按「阻断才修」处理；然后用户确认任务书并定 §8 第 1–3 条，再做 §5 第 0 步现场测试。确认前不开发。
+  - **审 1/3（gpt-6.2-sol high，基于 41d643a）：需修改，8 条。** Claude 重判：7 条阻断、1 条记已知限制；v0.5 已按 §10 处理。本轮离交付近了一步：第 1 期 4 个环节的接入点、请求生命周期和部署顺序都对上了代码。
+- **下一步**：送审 2/3（核对式复审）；审完按「阻断才修」处理；然后用户确认任务书并定 §8 第 1–3 条，再做 §5 第 0 步现场测试。确认前不开发。
 
 ## §1 目标与不做什么
 **目标：** 发现新基金这条链路照常由 EC2 先跑。哪一步因为网站拒绝访问（403、429、拦截页）失败，就由 Mini 替这一步去访问网站，把看到的东西送回 EC2，EC2 用它把这一步做完。整条链路由此闭环：发现、初筛、找入口、质量评估、试运行、生成抓取程序、自动上线、上线后的检查，再到每晚由 Mini 抓取。
@@ -33,7 +33,7 @@
 **不做：**
 - EC2 上现在能跑通的候选，流程一律不变。
 - 不搬 EC2 任务的写入权：`config/` 下所有文件、git 提交和推送，仍然只由 EC2 写。
-- 不改文章批次格式；不改现有 5 个 Mini 任务和健康探针。
+- 不改文章批次格式；不改现有 5 个 Mini 任务。健康探针只加一条候选过滤（§4.2），别的不动。
 - 不自动扩大 Mini 的浏览器名单：每加一家，都要用户当次同意。
 - 不绕过：Mini 打不开就照实记录，不重试第二种办法。底线见 §4.0。
 - EC2 发现链现在写死的 Chrome UA，这期不改（§8 第 3 条）。
@@ -52,8 +52,8 @@
 ## §3 范围（按期）
 | 期 | 改动 | 文件（起始范围） | 机器 |
 |---|---|---|---|
-| 1 | 被拦记录 `access_block`，给 Mini 的请求 `mini_request` | `status_util.py`（共用小函数）、`discover_fund_sites.py`、`screen_fund_candidates.py`、`discover_candidate_entrypoints.py`、`candidate-discovery/program.md`、`detect_stalled_candidates.py`（跳过挂着请求的）、`gmia-trial-manager.py`（只在 `get_trial_queue` 加一条过滤） | EC2 |
-| 1 | Mini 代办任务 `gmia-candidate-assist` | `mini_handoff.py`（新 `cmd_candidate_assist`）、`scripts/candidate_assist.py`（新）、`gmia_browser_fetch.py`（新增 `probe()` 和渲染后页面，`fetch()` 不动）、`mini/launchd/com.gmia.candidate-assist.plist.in`（新） | Mini |
+| 1 | 被拦记录 `access_block`，给 Mini 的请求 `mini_request` | `status_util.py`（共用小函数）、`discover_fund_sites.py`、`screen_fund_candidates.py`、`discover_candidate_entrypoints.py`、`candidate-discovery/program.md`、`detect_stalled_candidates.py`（跳过挂着请求的）、`gmia-trial-manager.py`（只在 `get_trial_queue` 加一条过滤）、`scripts/gmia-fetcher-health.py`（只在 `load_validated_candidates` 加一条过滤，探针在 Mini 跑） | EC2 |
+| 1 | Mini 代办任务 `gmia-candidate-assist` | `mini_handoff.py`（新 `cmd_candidate_assist`）、`scripts/candidate_assist.py`（新）、`gmia_browser_fetch.py`（新增 `probe()`：主文档原始正文＋跳转链，`fetch()` 不动）、`mini/launchd/com.gmia.candidate-assist.plist.in`（新） | Mini |
 | 1 | EC2 收结果、用结果 | `handoff_common.py` 与 `scripts/gmia-handoff-receive.py` 的 `REPORT_TASKS`（接收端 `REQUIRED_ON_SUCCESS` 加 `assist.json`）、`handoff_reports.py` 的 `TASKS`、`HANDLERS` 与新处理函数、`scripts/wrapper-candidate-discovery.sh`（Phase 1 前加一步「用 Mini 结果」）、发现邮件 | EC2 |
 | 1 | 回填 6 家 | `config/fund_candidates.json`（用户同意后） | EC2 |
 | 2 | Mini 试运行 + 用户逐家同意 | `gmia-trial-manager.py`、`gmia_browser_fetch.BROWSER_HOSTS`（逐家同意后改） | 两边 |
@@ -81,18 +81,20 @@
 "mini_request": {"kind": "page|article_texts|trial|snapshot|validate", "urls": ["…"],
                  "stage": "screen", "requested_at": "…", "attempts": 0}
 ```
-- 一家候选同时只挂一个请求。
+- 一家候选同时只挂一个请求。请求带 `id`（候选 id＋阶段＋发出时间），Mini 原样带回；EC2 只用 `id` 对得上当前请求的结果，用过就关单。迟到的、对不上的结果只记日志。
+- 已经在试运行中的候选，被拦只记录、不派单（试运行本身每天在测能不能打开）。
 - 请求挂着、还没送回结果时，这一步不写结果：状态保持进这一步时的样子（发现 `seed`、初筛 `discovered`、找入口 `screened`），不写 `is_publicly_accessible=false`，不改成 inaccessible、rejected 或 watchlist，失败也不计数。这样被拦就不再被当成内容不合格。
   - 现在初筛 403 会写成 `screened` 且不可访问，同一次运行里找入口就把它改成 inaccessible（`screen_fund_candidates.py:340-343`，`discover_candidate_entrypoints.py:417-418`）；本条就是要挡住这一步。
   - `detect_stalled_candidates.py` 跳过挂着请求的候选，不按停滞改成 inaccessible。
   - EC2 第二天再被拦，只更新 `access_block`，不重置请求和 `attempts`；EC2 之后同一步自己成功了，就清掉 `access_block` 和请求，照原流程走。
-- Mini 连续 3 晚都打不开（或者全都被拦），撤掉请求，候选按原规则处理，并在 notes 里写明「EC2 和 Mini 都被拦」。
+- 尝试次数由 EC2 按北京业务日计：当晚 Mini 代办有回执，但这家没打开、被拦或 `too_large`，算一晚；整晚没有代办回执不算。
+- 用满 3 晚，或请求挂满 7 天，就撤掉请求，写 `access_block.mini_exhausted: true`，候选按原规则处理。notes 写明「EC2 和 Mini 都被拦」或「Mini 7 天没回」。之后这一步再被拦也不再派单，免得每隔几天又去敲一遍。
 
 **③ Mini 代办任务 `gmia-candidate-assist`。**
 - 新 launchd 任务，每天 05:10 BJT（温哥华 14:10），上限 1800 秒。
 - 用现有 `run_task` 拿最新快照，读出所有 `mini_request`，按种类执行：
-  - `page`：每个网址调一次 `probe()`，返回状态码、标题、最终网址，以及 HTML 原文。HTML 只存成文件。
-  - `article_texts`：打开研究页，取最多 2 篇同域文章链接再各打开一次，返回正文文字。正文提取复用 `gmia-trial-manager._extract_body_from_soup`。
+  - `page`：每个网址调一次 `probe()`，返回主文档的原始响应正文（不是渲染后的页面），以及跳转链（每一跳的状态码和网址）、标题。这样 EC2 拿到的输入和自己用 httpx 抓的一样，空壳、跨域迁移这些判断照样成立。正文只存成文件。
+  - `article_texts`：打开研究页，取最多 2 篇同域、带日期的文章链接再各打开一次，返回研究页的链接列表（标题、日期）和这几篇的正文文字，够代理判断是不是索引、更新频率、最近一篇。正文提取复用 `gmia-trial-manager._extract_body_from_soup`。
   - 其他种类见 §4.3、§4.5。
 - 每晚上限：导航总数 30 次、总预算 1500 秒，到时间就停，剩下的下一晚优先做。顺序是：试运行，然后回填，然后请求越早的越先。
 - 输出 `assist.json` 加附件，走 report 通道送回。
@@ -112,12 +114,14 @@
 |---|---|---|---|
 | 发现首页（`discover_one`） | 首页请求被拦 | `page`：打开首页 | 用 `extract_research_links` 处理 Mini 的 HTML，照原流程写 `research_url`，状态照原规则变 |
 | 初筛（`screen_one`） | 研究页被拦；在跨域跳转分支之前就写入 | `page`：打开研究页 | 用 `screen_page(url, status, mini_html)` 重新判一次，`screening_signals` 加 `via: "mini"` |
-| 找入口（`validate_candidate`） | 只看研究页那一次请求；`fetch_page()` 本身不动 | `page`：研究页，加上最多 5 个同域导航页 | 用 `score_candidate_page` 给 Mini 的页面评分，照原流程写入口 |
-| 质量评估（发现代理） | 代理用 WebFetch 打开研究页被拒时，按手册写 `access_block` | `article_texts` | 下一轮手册要求代理优先读 `data/candidate-assist/` 里的本地文字（Read 工具），不再 WebFetch 这家；评分和状态规则照旧 |
+| 找入口（`validate_candidate`） | 只看研究页那一次请求：这一次改用保留状态码和标题的小函数，因为 `fetch_page()` 把 4xx、超时都折成 None，看不出被拦（`discover_candidate_entrypoints.py:159-168`）；导航页仍用 `fetch_page()` | `page`：研究页，加上最多 5 个同域导航页 | 用 `score_candidate_page` 给 Mini 的页面评分，照原流程写入口 |
+| 质量评估（发现代理） | 代理用 WebFetch 打开研究页或抽样文章被拒时，按手册写 `access_block` 和请求，这家不改状态、不打分 | `article_texts` | 手册规定：挂着请求的候选跳过；有 Mini 结果的，用 Read 读 `data/candidate-assist/` 里的本地文字打分，不再 WebFetch 这家；分数写进候选后才关单。评分和状态规则照旧 |
 
+- 每一步把「判定＋写入」抽成一个函数，EC2 自己抓的和 Mini 送回的都走它，只是输入来源不同。这样发现首页照样写 RSS（`discover_fund_sites.py:288-289`），初筛照样用跳转链判永久跨域迁移（`screen_fund_candidates.py:85-99`），找入口照样判空壳、无导航链接（`discover_candidate_entrypoints.py:264-288`）。
 - 质量评估这一步本来就是 AI 读文字打分，换成读 Mini 取回的文字不影响判断。
 - 代理只能改 watchlist 或 rejected 的规则不变；guard 只比对 `status`，新字段能通过。
 - **第 1 期到试运行之前为止**：救回的候选照原流程可以走到 visitable。但只要还带着没清的 `access_block`，试运行队列（`gmia-trial-manager.get_trial_queue`）就跳过它，邮件里列为「等第 2 期 Mini 试运行」。这样不会进 EC2 试运行再被拦。
+  - 健康探针的候选存活检查也跳过它，和现在跳过试运行中的候选一样（`scripts/gmia-fetcher-health.py:1664-1680`）。否则它每晚都 FAIL，把健康退出码变成 1（`:2002-2010`）。
 
 ### 4.3 试运行（第 2 期）
 - **入口（用户逐家同意）**：候选要进试运行（状态到 visitable），而它的 `access_block` 显示 EC2 被拦时，EC2 不开始试运行，只发一封邮件请用户决定。用户同意后：
@@ -154,8 +158,8 @@
 | eaton-vance | https://www.eatonvance.com/insights | 403 | "Insights page 403 to fetch" |
 | ninety-one | https://ninetyone.com/en/insights | 403 | "insights index 403" |
 
-- 每家写 `access_block`（`stage: "backfill"`），再加一个 `mini_request`，`kind` 为 `article_texts`。
-- Mini 送回正文后，EC2 在邮件里列出给用户。这几家已经被淘汰或进了观察名单，要不要重新启用，由用户按 §4.3 的入口逐家决定，不自动恢复。
+- 每家写 `access_block`（`stage: "backfill"`），再加一个 `mini_request`，`kind` 为 `article_texts`。拿到一次结果就关单；打不开的照 §4.1② 最多试 3 晚。
+- Mini 送回正文后，EC2 在邮件里列出给用户。这几家已经被淘汰或进了观察名单，要不要重新启用，由用户按 §4.3 的入口逐家决定，不自动恢复。回填本身不改 `status`；之后的复评照原规则（代理只能在 watchlist 和 rejected 之间改）。
 - UBS 不回填：拒绝来自 API，淘汰原因也不只这一条。
 
 ## §5 步骤
@@ -165,7 +169,12 @@
   2. 开分支开发，测试先红后绿
   3. 送 Codex 审代码
   4. 用户同意后推送、开 PR、合并
-  5. 用户同意后 EC2 先拉代码；需要的话，再经同意装 Mini 的 launchd 任务
+  5. 部署，每步经用户同意：
+     - EC2 先拉代码，核对接收端认得新任务、「用 Mini 结果」这一步在；
+     - 再把 Mini 的启动器仓库拉到合并后的提交（launchd 跑的是 `~/gmia-mini/repo/mini_handoff.py`，只有任务子进程才用 origin/main，`mini/launchd/*.plist.in:37`）；
+     - 然后装 Mini 的 launchd 任务；
+     - 最后回填。
+     - 注：EC2 发现链有待推提交时会自己 `pull --rebase`（`scripts/wrapper-candidate-discovery.sh:54`），所以合并后 EC2 可能先于手动拉就用上新代码。这对顺序无害：Mini 没装好之前，整晚没有代办回执不计数（§4.1②）。
   6. 观察 3 晚，验收
 - **顺序：** 第 1 期 → 第 2 期 → 第 3 期 → 第 4 期，前一期验收过了才开下一期。
 
@@ -173,15 +182,18 @@
 **第 1 期：**
 1. 测试：
    - 被拦判定：403、429、200 拦截页都记；超时、5xx 不记。
-   - 请求挂着时状态保持、不计失败，停滞检测跳过；连续 3 晚打不开就撤掉请求；EC2 同一步自己成功就清掉。
-   - 带没清 `access_block` 的 visitable 候选不进试运行队列。
+   - 请求挂着时状态保持、不计失败，停滞检测跳过；EC2 同一步自己成功就清掉。
+   - 请求 `id` 对不上的结果不用；用满 3 晚或挂满 7 天就撤单，标 `mini_exhausted`，之后不再派单；整晚没有代办回执不计数。
+   - 试运行中的候选被拦只记录、不派单。
+   - 带没清 `access_block` 的 visitable 候选不进试运行队列，健康探针的候选检查也跳过它。
+   - 代理手册：挂着请求的跳过；有 Mini 结果的读本地文字；打分写入后才关单。
    - 附件超过单个或合计上限时不送，记 `too_large`。
    - Mini 代办：上限和预算生效，排序正确，只调用 `gmia_browser_fetch`，不在 Mini 环境时不执行。
-   - EC2 收结果：按 run id 去重，旧 epoch 不收。4 个环节都能用 Mini 的 HTML 或文字得出结果，和直接用同样的 HTML 跑原函数，结果相同。
+   - EC2 收结果：按 run id 去重，旧 epoch 不收。前 3 个环节的「判定＋写入」函数，对 EC2 和 Mini 两种来源的同一组输入（状态码、跳转链、正文），写出的字段相同，包括 RSS、跨域迁移、空壳。
    - 现有 5 个 Mini 任务、健康探针、文章批次的测试全部照过。
 2. 真实环境（部署、回填后的 3 晚）：
-   - Mini 代办每晚 05:40 BJT 前跑完，回执在 07:50 之前到达 EC2；
-   - 6 家里交给 Mini 的每一家，3 晚里至少有 2 晚真的试到，结果出现在发现新基金邮件里；
+   - 没有积压回执的晚上，Mini 代办 05:40 BJT 前跑完，回执在 07:50 之前到达 EC2；
+   - 6 家每家在 3 晚内都有结果（打开了，或照实记被拦），出现在发现新基金邮件里；
    - 每晚抓取、健康探针、导入、发布的结果和退出码，与部署前同口径一致；
    - 文章库、`sources.json` 没有因为本期而改变；回填的 6 家 `status` 不变（只加字段）；带没清 `access_block` 的候选没有进 EC2 试运行。
 
@@ -205,6 +217,8 @@
 - 网站连 Mini 的窗口浏览器也拦：照实记录，不绕过。
 - 结果的往返要 1 天（09:03 记录 → 03:20 快照 → 05:10 Mini → 07:50 收 → 09:03 用）。一家在四步都被拦，每步多等 1 天，最多多卡约 4 天，可以接受。
 - 回退到 EC2 抓取（第一期 §4.10）时，Mini 专用的来源会缺，和现在的无界面被拒源一样处理。
+- Mini 有积压回执时（比如前几晚断网），代办的上传排在积压后面，可能晚于 05:40，也可能和周日 06:05 的正文审核等同一把上传锁。这是所有 Mini 任务共用上传的现状，不为代办单独隔离（审 1/3 第 4 条）。
+- 第 1 期救回、但原规则判为需要 Playwright 的候选，照旧进 EC2 的生成抓取程序队列，可能再被拦并计失败。第 4 期解决。
 
 ## §8 待用户定（每次只问一件）
 1. **429 交给 Mini。** 你说的是「403 或 429」，第一期也有先例：principal-am 在 EC2 上被 429，你同意改由 Mini 抓（第一期 §6 第 3 条）。本设计照这个方向，并限制每家每晚最多 1 次。请确认。
@@ -229,4 +243,18 @@
   - 代办单独成一个任务，走 report 通道，健康探针不动，上面 3 条随之不存在；
   - 范围恢复到用户原先同意的「闭环」。
 - v0.4.1（送审前自查，不算一轮）：对照代码补了 §4.1② 状态保持和停滞检测、§4.2 第 1 期不进 EC2 试运行、§4.1③ 附件上限，以及 §3、§6 对应的条目。
+### v0.4.1 审 1/3（gpt-6.2-sol high，基于 41d643a）：需修改，8 条
+本轮离交付近了一步：第 1 期 4 个环节的接入点、请求生命周期和部署顺序都对上了代码。
+
+| # | Codex 意见 | 重判 | v0.5 处理 |
+|---|---|---|---|
+| 1 | 找入口的 `fetch_page()` 把 403、429 折成 None，记不了被拦 | 阻断：4 个环节之一闭不了环 | 研究页那一次改用保留状态码的小函数（§4.2） |
+| 2 | run id 去重管不到消费；迟到结果；没有终止规则；撤单后又派单 | 阻断：会重复计数，会反复去敲同一个网站 | 请求带 `id`；按业务日计；3 晚或 7 天撤单，标 `mini_exhausted`（§4.1②） |
+| 3 | 代理可能在请求挂着时降级；只回 2 段正文，证据不够 | 阻断：正是 6 家被淘汰的那条路 | 手册：挂着的跳过、有结果的读本地、打分后关单；结果加研究页链接和日期（§4.1③、§4.2） |
+| 4 | 准备和上传不在计时内，积压时会超过 05:40，并和周日正文审核争锁 | 不阻断：所有 Mini 任务共用上传的现状，正常晚不触发，不丢数据 | 记已知限制（§7）；验收改为「没有积压的晚上」 |
+| 5 | 部署漏了 Mini 启动器仓库 | 阻断：第一晚就没有回执 | §5 写明部署 4 步 |
+| 6 | 只复用评分函数，会漏 RSS、漏判跨域迁移、选出不同入口 | 阻断：违反 §6 的「结果相同」 | 判定＋写入抽成一个函数，`probe()` 回原始正文和跳转链（§4.1③、§4.2） |
+| 7 | 停在 visitable 的候选会进健康探针，每晚 FAIL，退出码变 1；试运行中的候选会派单 | 阻断：违反 §6「退出码同口径」 | 探针加一条过滤；试运行中只记录（§4.1②、§4.2） |
+| 8 | 回填拿到一次结果就没了，验收要 2 晚 | 阻断：任务书自相矛盾 | 验收改为「3 晚内都有结果」；写明回填后照原规则复评（§4.6、§6） |
+
 - v0.2–v0.3 处理过的几点，v0.4 继续沿用：同一晚只算一晚、新段各自处理错误、初筛在跨域跳转分支之前就记录、`fetch_page()` 不动、`probe()` 不动 `fetch()`。
