@@ -7289,8 +7289,9 @@
         "path": "en/insights/topic/risk-management"
       }
     ],
-    "status_since": "2027-01-02T09:04:01.446495+08:00",
+    "status_since": "2027-01-02T09:04:15.163256+08:00",
     "discovery_method": "discover_fund_sites",
-    "last_discovered_at": "2027-01-02T09:04:01.446439+08:00"
+    "last_discovered_at": "2027-01-02T09:04:01.446439+08:00",
+    "added_at": "2027-01-02"
   }
 ]
