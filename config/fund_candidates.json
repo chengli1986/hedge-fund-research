@@ -7061,7 +7061,7 @@
     "name": "Payden & Rygel",
     "homepage_url": "https://www.payden.com",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "visitable",
     "strategy_tags": [
       "fixed_income",
       "macro",
@@ -7111,7 +7111,7 @@
         "path": "insights"
       }
     ],
-    "status_since": "2026-12-30T09:03:08.267837+08:00",
+    "status_since": "2027-01-03T02:00:49.875557+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-29T09:04:14.259988+08:00",
     "added_at": "2026-12-29",
@@ -7135,14 +7135,66 @@
     "quality_score": 0.62,
     "topics": "fixed income, macro, EM",
     "notes": "Current macro/rates series; article body unverified",
-    "last_deep_analyzed_at": "2026-12-30T01:03:59Z"
+    "last_deep_analyzed_at": "2026-12-30T01:03:59Z",
+    "template_attempts": [
+      {
+        "at": "2027-01-02T18:00:38+00:00",
+        "type": "card_list",
+        "spec": {
+          "type": "card_list",
+          "fetch": "requests",
+          "card": "div.flex-col.overflow-hidden.rounded-xl",
+          "link": "a[href]",
+          "title": "h5",
+          "date": "p.text-xs:not(.font-semibold)",
+          "path_prefix": "/insights/",
+          "sort": "date_desc"
+        },
+        "listing_url": "https://www.payden.com/insights",
+        "ok": true,
+        "rows": 10,
+        "dated": 10,
+        "problems": [],
+        "sample": [
+          {
+            "title": "Natalie Trevithick, Managing Director, covers the outlook for investment grade credit in 2027 on Bloomberg TV",
+            "url": "https://www.payden.com/insights/press-room-2026-12-29-Natalie-Trevithick-Managing-Director-covers-the-outlook-for-investment-grade-credit-in-2027-on-Bloomberg-TV",
+            "date": "2026-12-29"
+          },
+          {
+            "title": "2027 Outlook: A Map Worth Revising",
+            "url": "https://www.payden.com/insights/2027-outlook-a-map-worth-revising",
+            "date": "2026-12-11"
+          },
+          {
+            "title": "Jeffrey Cleveland, Chief Economist, demystifies the jobs report, on Bloomberg Surveillance with anchors Paul Sweeney and Stacey Vanek Smith",
+            "url": "https://www.payden.com/insights/press-room-2026-12-07-november-job-numbers",
+            "date": "2026-12-07"
+          }
+        ]
+      }
+    ],
+    "listing_template": {
+      "type": "card_list",
+      "fetch": "requests",
+      "card": "div.flex-col.overflow-hidden.rounded-xl",
+      "link": "a[href]",
+      "title": "h5",
+      "date": "p.text-xs:not(.font-semibold)",
+      "path_prefix": "/insights/",
+      "sort": "date_desc"
+    },
+    "listing_url": "https://www.payden.com/insights",
+    "expected_hostname": "payden.com",
+    "synthesis_attempted_at": "2027-01-02T18:00:49.875533+00:00",
+    "synthesis_outcome": "success"
   },
   {
     "id": "gqg-partners",
     "name": "GQG Partners",
     "homepage_url": "https://gqg.com",
     "source": "manual",
-    "status": "inaccessible",
+    "status": "visitable",
     "strategy_tags": [
       "equity",
       "macro",
@@ -7203,7 +7255,7 @@
         "path": "insights/always-evolving"
       }
     ],
-    "status_since": "2026-12-31T09:03:07.865657+08:00",
+    "status_since": "2027-01-03T02:00:49.875567+08:00",
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-12-30T09:04:00.343993+08:00",
     "added_at": "2026-12-30",
@@ -7227,7 +7279,49 @@
     "quality": "MEDIUM",
     "quality_score": 0.62,
     "topics": "equity, growth, AI, macro",
-    "notes": "Dated insights, ~biweekly; short bullish pieces"
+    "notes": "Dated insights, ~biweekly; short bullish pieces",
+    "template_attempts": [
+      {
+        "at": "2027-01-02T18:00:33+00:00",
+        "type": "rss_feed",
+        "spec": {
+          "type": "rss_feed",
+          "feed": "url",
+          "path_prefix": "/insights/"
+        },
+        "listing_url": "https://gqg.com/feed/",
+        "ok": true,
+        "rows": 8,
+        "dated": 8,
+        "problems": [],
+        "sample": [
+          {
+            "title": "4Q 2026 GQG Investor Update",
+            "url": "https://gqg.com/insights/4q-2026-gqg-investor-update/",
+            "date": "2026-12-31"
+          },
+          {
+            "title": "Costly Coke",
+            "url": "https://gqg.com/insights/costly-coke/",
+            "date": "2026-12-30"
+          },
+          {
+            "title": "Costly Coca-Cola",
+            "url": "https://gqg.com/insights/costly-coca-cola/",
+            "date": "2026-12-29"
+          }
+        ]
+      }
+    ],
+    "listing_template": {
+      "type": "rss_feed",
+      "feed": "url",
+      "path_prefix": "/insights/"
+    },
+    "listing_url": "https://gqg.com/feed/",
+    "expected_hostname": "gqg.com",
+    "synthesis_attempted_at": "2027-01-02T18:00:49.875533+00:00",
+    "synthesis_outcome": "success"
   },
   {
     "id": "transtrend",
