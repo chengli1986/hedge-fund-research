@@ -87,7 +87,7 @@
     "is_publicly_accessible": false,
     "has_article_index": false,
     "fit_score": 0.97,
-    "notes": "Original quant research; sparse cadence, free",
+    "notes": "Original quant/macro research; sparse, free listing",
     "research_links": [
       {
         "url": "https://www.deshaw.com/library",
@@ -106,7 +106,7 @@
       "article_signals": 1
     },
     "screening_reason": "Insufficient article index signals",
-    "last_deep_analyzed_at": "2026-11-23T01:03:54Z",
+    "last_deep_analyzed_at": "2027-01-02T01:04:00Z",
     "quality": "HIGH",
     "topics": "macro, equity market structure, credit, portfolio construction",
     "reject_reason": "no_public_research",
@@ -1690,12 +1690,12 @@
       "private_equity",
       "quant"
     ],
-    "notes": "Real analysis on public data; no posts since Aug 24",
+    "notes": "Website archive: no posts since Aug 24",
     "official_domain": "verdadcap.com",
     "research_links": [],
     "discovery_method": "discover_fund_sites",
     "last_discovered_at": "2026-04-29T09:00:09.051367+08:00",
-    "last_deep_analyzed_at": "2026-11-23T01:03:54Z",
+    "last_deep_analyzed_at": "2027-01-02T01:04:00Z",
     "quality": "MEDIUM",
     "quality_score": 0.68,
     "topics": "Japan equities, FX, private markets, factors, credit",
@@ -5774,9 +5774,9 @@
     "status_since": "2026-12-03T09:03:53.100999+08:00",
     "quality": "MEDIUM",
     "quality_score": 0.6,
-    "topics": "private equity, absolute return, infrastructure, credit",
-    "notes": "RECOMMEND: trial passed (7/7 days with articles, quality=0.67)",
-    "last_deep_analyzed_at": "2026-11-22T01:03:39Z",
+    "topics": "private equity, private credit, infrastructure, absolute return",
+    "notes": "Free PE/credit pieces; newest dated 9 Dec 2026",
+    "last_deep_analyzed_at": "2027-01-02T01:04:00Z",
     "template_attempts": [
       {
         "at": "2026-11-24T01:05:50+00:00",
@@ -5858,11 +5858,11 @@
     ],
     "added_at": "2026-11-18",
     "status_since": "2026-12-18T09:04:09.851635+08:00",
-    "last_deep_analyzed_at": "2026-11-22T01:03:39Z",
+    "last_deep_analyzed_at": "2027-01-02T01:04:00Z",
     "quality": "MEDIUM",
     "quality_score": 0.55,
     "topics": "macro, alternatives, private markets, hedge funds",
-    "notes": "Auto-rejected 2026-12-18: fetcher-synthesis failed 3 times (>= 3 threshold). Original notes: [auto-stall 2026-11-26] seed->inaccessible after 8d stuck Red Thread + HF bulletins; hub JS-loaded, no dated index",
+    "notes": "Rejected: synthesis failed 3x; hub shows no dated list",
     "template_attempts": [
       {
         "at": "2026-11-28T18:03:22+00:00",
@@ -7228,5 +7228,69 @@
     "quality_score": 0.62,
     "topics": "equity, growth, AI, macro",
     "notes": "Dated insights, ~biweekly; short bullish pieces"
+  },
+  {
+    "id": "transtrend",
+    "name": "Transtrend",
+    "homepage_url": "https://www.transtrend.com",
+    "source": "manual",
+    "status": "discovered",
+    "strategy_tags": [
+      "quant",
+      "macro",
+      "multi_asset"
+    ],
+    "research_url": "https://www.transtrend.com/en/insights/",
+    "official_domain": "www.transtrend.com",
+    "research_links": [
+      {
+        "url": "https://www.transtrend.com/en/insights/",
+        "label": "Article library",
+        "path": "en/insights"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/topic/investment-philosophy",
+        "label": "Investment Philosophy",
+        "path": "en/insights/topic/investment-philosophy"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/computers-algos-ai/",
+        "label": "Read article",
+        "path": "en/insights/computers-algos-ai"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/story-of-data/",
+        "label": "Read article",
+        "path": "en/insights/story-of-data"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/topic/key-reads/",
+        "label": "Key reads",
+        "path": "en/insights/topic/key-reads"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/topic/trend-following/",
+        "label": "Trend Following",
+        "path": "en/insights/topic/trend-following"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/topic/market-dynamics/",
+        "label": "Market Dynamics",
+        "path": "en/insights/topic/market-dynamics"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/topic/responsible-investing/",
+        "label": "Responsible Investing",
+        "path": "en/insights/topic/responsible-investing"
+      },
+      {
+        "url": "https://www.transtrend.com/en/insights/topic/risk-management/",
+        "label": "Risk Management",
+        "path": "en/insights/topic/risk-management"
+      }
+    ],
+    "status_since": "2027-01-02T09:04:01.446495+08:00",
+    "discovery_method": "discover_fund_sites",
+    "last_discovered_at": "2027-01-02T09:04:01.446439+08:00"
   }
 ]
