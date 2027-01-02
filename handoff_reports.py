@@ -10,6 +10,8 @@ mails on its behalf, with the rules each task always had:
   gmia-ab-gate        ab-gate.jsonl rows -> appended to data/ab-gate.jsonl
                       (the health page reads them); a failed run alerts through
                       its receipt (gmia_liveness_audit.py)
+  gmia-candidate-assist  the whole run -> data/candidate-assist/<run_id>/, used by
+                      the 09:03 discovery run (scripts/apply_candidate_assist.py)
 
 gmia-fetcher-health is read directly by `gmia-fetcher-health.py --from-mini`,
 gmia-nightly-test and gmia-fetch only through their receipts.
@@ -29,7 +31,7 @@ from pathlib import Path
 import handoff_common as hc
 
 BASE_DIR = Path(__file__).resolve().parent
-TASKS = ("gmia-content-audit", "gmia-ab-gate")
+TASKS = ("gmia-content-audit", "gmia-ab-gate", "gmia-candidate-assist")
 
 
 def _runs(root: Path, task: str) -> list[Path]:
@@ -81,7 +83,21 @@ def handle_ab_gate(run: Path, base_dir: Path, send) -> None:
     jsonl_store.append_rows(base_dir / "data" / "ab-gate.jsonl", rows)
 
 
-HANDLERS = {"gmia-content-audit": handle_content_audit, "gmia-ab-gate": handle_ab_gate}
+def handle_candidate_assist(run: Path, base_dir: Path, send) -> None:
+    """File the run as it came under data/candidate-assist/<run_id>/ (not in
+    git); the 09:03 discovery run uses it (scripts/apply_candidate_assist.py,
+    DISCOVERY-FALLBACK §4.1④). A run already filed is left as it is."""
+    dest = base_dir / "data" / "candidate-assist" / run.name
+    if dest.exists():
+        return
+    tmp = dest.with_name(f".tmp-{run.name}")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(run, tmp, symlinks=False)
+    tmp.rename(dest)
+
+
+HANDLERS = {"gmia-content-audit": handle_content_audit, "gmia-ab-gate": handle_ab_gate,
+            "gmia-candidate-assist": handle_candidate_assist}
 
 
 def _send(ca, html_body: str, subject: str) -> bool:

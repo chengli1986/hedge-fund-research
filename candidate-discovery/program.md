@@ -16,6 +16,13 @@ The wrapper already ran `discover_fund_sites.py`, `screen_fund_candidates.py` an
 - If status is `rejected` or `watchlist` and `last_deep_analyzed_at` is **within 30 days** → **SKIP** (low-value candidates recheck monthly)
 - Only analyze funds that are: (a) never analyzed, (b) analysis is stale (>7 days), or (c) status changed since last analysis
 
+**Refused sites — the Mac Mini fetches them for you** (DISCOVERY-FALLBACK §4.2). Before the skip logic, look at `mini_request` on each candidate, in this order:
+1. `mini_request.stage == "agent"` with a `result`: run `python3 scripts/candidate_block.py show --id <id>`. It lists the Mini's local files (`mini_text`: the research page's dated links and up to 2 article texts). **Read those files** and analyze/score from them exactly as below — do NOT WebFetch this fund again. After the score is written to the candidate, close the request: `python3 scripts/candidate_block.py close --id <id> --request <mini_request.id>`.
+2. `mini_request.stage == "agent"` without a `result` (the Mini has not got through yet, or was refused too): do not score it and do not touch the request — the 09:03 step counts the nights and withdraws it after 3.
+3. Any other candidate with a `mini_request` (any stage): skip it this session.
+
+When WebFetch of a research URL or a sampled article is **refused** (HTTP 403, 429, or a block / challenge page such as "Access Denied", "Just a moment..."): run `python3 scripts/candidate_block.py record --id <id> --http-status <code> --url <the refused URL> [--title "<page title>"]`, leave the status and scores unchanged, and move on. A refusal says nothing about the content: never downgrade or reject a fund for it. Never edit `access_block` or `mini_request` by hand.
+
 For each candidate that NEEDS analysis:
 
 1. **Fetch the research URL** using WebFetch

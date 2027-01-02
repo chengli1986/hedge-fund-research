@@ -28,7 +28,7 @@ from urllib.parse import urljoin, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from status_util import set_status
+from status_util import clear_block, is_block, page_title, record_block, set_status
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent
@@ -272,6 +272,14 @@ def discover_one(seed: dict) -> dict:
     try:
         with httpx.Client(headers=HEADERS, timeout=TIMEOUT, follow_redirects=True) as client:
             resp = client.get(homepage)
+            title = page_title(resp.text) if resp.status_code < 400 or \
+                resp.status_code in (403, 429) else ""
+            if is_block(resp.status_code, title):
+                result["blocked"] = {"http_status": resp.status_code, "title": title,
+                                     "url": homepage}
+                result["error"] = f"refused (HTTP {resp.status_code})"
+                log.warning("Refused %s (HTTP %s)", homepage, resp.status_code)
+                return result
             resp.raise_for_status()
             html = resp.text
     except Exception as e:
@@ -279,18 +287,75 @@ def discover_one(seed: dict) -> dict:
         result["error"] = str(e)
         return result
 
+    return {**result, **_read_homepage(html, homepage, allowed_domains, fund_id)}
+
+
+def _read_homepage(html: str, homepage: str, allowed_domains: list[str], fund_id: str) -> dict:
     # Extract research links
     research_links = extract_research_links(html, homepage, allowed_domains)
-    result["research_links"] = research_links
     log.info("  Found %d research links for %s", len(research_links), fund_id)
 
     # Detect RSS feeds
     rss_feeds = detect_rss(html, homepage)
-    result["rss_feeds"] = rss_feeds
     if rss_feeds:
         log.info("  Found %d RSS feeds for %s", len(rss_feeds), fund_id)
+    return {"research_links": research_links, "rss_feeds": rss_feeds}
 
-    return result
+
+def discovery_from_html(seed: dict, html: str) -> dict:
+    """discover_one()'s result for a homepage someone else fetched (the Mini)."""
+    homepage = seed.get("homepage_url") or seed.get("homepage", "")
+    domain = urlparse(homepage).hostname or ""
+    return {"id": seed["id"], "homepage_url": homepage, "official_domain": domain,
+            "error": None, **_read_homepage(html, homepage, [domain], seed["id"])}
+
+
+def apply_discovery(candidates: list[dict], seed: dict, result: dict, *,
+                    via: Optional[str] = None) -> bool:
+    """Write one discovery result into `candidates`; True if anything changed.
+
+    via=None is EC2's own fetch: a refusal opens a Mini request and the seed
+    holds (no failure counted); an answer clears that block. via="mini" is a
+    homepage the Mini fetched, read the same way; the block stays.
+    """
+    c = next((x for x in candidates if x["id"] == seed["id"]), None)
+    if c is None:
+        return False
+    blocked = result.get("blocked")
+    if blocked:
+        # Held or not (trial / Mini tried 3 nights), the seed is skipped as an
+        # error always was; the block record itself changed, so save it.
+        record_block(c, "discover", blocked["http_status"], blocked["title"],
+                     blocked["url"], kind="page", urls=[blocked["url"]])
+        return True
+    if result["error"]:
+        return False
+    if via is None:
+        clear_block(c, "discover")
+
+    research_links = result["research_links"]
+    rss_feeds = result["rss_feeds"]
+
+    # Determine best research URL (first link found)
+    research_url = research_links[0]["url"] if research_links else None
+    rss_url = rss_feeds[0] if rss_feeds else None
+
+    # Determine new status
+    new_status = "discovered" if research_url else None
+
+    update_candidate(
+        candidates,
+        seed["id"],
+        homepage_url=result["homepage_url"],
+        research_url=research_url,
+        rss_url=rss_url,
+        official_domain=result["official_domain"],
+        research_links=research_links,
+        status=new_status,
+    )
+    if via:
+        c["discovery_via"] = via
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -323,35 +388,18 @@ def main() -> None:
         # Print result summary
         print(json.dumps(result, indent=2, ensure_ascii=False))
 
-        if result["error"]:
-            log.warning("Skipping %s due to error: %s", seed["id"], result["error"])
-            continue
-
-        research_links = result["research_links"]
-        rss_feeds = result["rss_feeds"]
-
-        # Determine best research URL (first link found)
-        research_url = research_links[0]["url"] if research_links else None
-        rss_url = rss_feeds[0] if rss_feeds else None
-
-        # Determine new status
-        new_status = "discovered" if research_url else None
-
         if not args.dry_run:
-            update_candidate(
-                candidates,
-                seed["id"],
-                homepage_url=result["homepage_url"],
-                research_url=research_url,
-                rss_url=rss_url,
-                official_domain=result["official_domain"],
-                research_links=research_links,
-                status=new_status,
-            )
-            updated_count += 1
+            if apply_discovery(candidates, seed, result):
+                updated_count += 1
+            elif result["error"]:
+                log.warning("Skipping %s due to error: %s", seed["id"], result["error"])
+        elif result["error"]:
+            log.warning("Skipping %s due to error: %s", seed["id"], result["error"])
         else:
-            log.info("[DRY RUN] Would update %s: research_url=%s, rss=%s, status=%s",
-                     seed["id"], research_url, rss_url, new_status)
+            links = result["research_links"]
+            log.info("[DRY RUN] Would update %s: research_url=%s, rss=%s",
+                     seed["id"], links[0]["url"] if links else None,
+                     result["rss_feeds"][0] if result["rss_feeds"] else None)
 
     if not args.dry_run and updated_count > 0:
         save_candidates(candidates)

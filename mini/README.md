@@ -12,6 +12,7 @@ the results to EC2. Rules: `docs/mini-migration/TASKBOOK.md`; wire format:
 | com.gmia.nightly-test | daily 12:30 | 03:30 | `mini_handoff.py nightly-test` |
 | com.gmia.fetch | daily 12:45 | 03:45 | `mini_handoff.py fetch` (stages 0/1/1b/2, 32 min budget, batch before 04:25) |
 | com.gmia.fetcher-health | daily 13:30 | 04:30 | `mini_handoff.py health` |
+| com.gmia.candidate-assist | daily 14:10 | 05:10 | `mini_handoff.py candidate-assist` (pages EC2 was refused, DISCOVERY-FALLBACK §4.1③; 30 navigations, 1500 s) |
 | com.gmia.content-audit | Sat 15:05 | Sun 06:05 | `mini_handoff.py content-audit` |
 | com.gmia.ab-gate | Sun 16:20 | Mon 07:20 | `mini_handoff.py ab-gate` |
 

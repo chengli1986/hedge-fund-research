@@ -25,7 +25,8 @@ from urllib.parse import urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from status_util import set_status
+from status_util import (clear_block, is_block, page_title, record_block, set_status,
+                         waiting_on_mini)
 
 BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent
@@ -223,6 +224,32 @@ def save_candidates(candidates: list[dict]) -> None:
 # Screening logic
 # ---------------------------------------------------------------------------
 
+def screen_fetched(url: str, status_code: int, html: str, final_url: str, history) -> dict:
+    """Judge one fetched research page: the decision both EC2's own fetch and
+    a page the Mini brought back go through (DISCOVERY-FALLBACK §4.2).
+
+    `history` holds one item per redirect hop with a `status_code`. A refusal
+    (403, 429, a block or challenge page) is reported as `blocked` before any
+    other judgement, the cross-domain redirect check included."""
+    title = page_title(html)
+    if is_block(status_code, title):
+        return {"passed": False, "error": None, "defunct": None,
+                "blocked": {"http_status": status_code, "title": title, "url": url}}
+    result = screen_page(url, status_code, html)
+    result["error"] = None
+    # A permanent off-domain redirect means the source was absorbed/shut down.
+    result["defunct"] = detect_defunct_redirect(url, final_url, history)
+    return result
+
+
+def screen_from_mini(page: dict, html: str) -> dict:
+    """screen_fetched() on a page the Mini fetched (CANDIDATE_ASSIST_CONTRACT §2)."""
+    from types import SimpleNamespace
+    hops = [SimpleNamespace(status_code=h.get("status")) for h in page.get("redirects") or []]
+    return screen_fetched(page["url"], page["http_status"], html,
+                          page.get("final_url") or page["url"], hops)
+
+
 def screen_one(candidate: dict) -> dict:
     """Fetch and screen a single candidate's research URL.
 
@@ -261,12 +288,68 @@ def screen_one(candidate: dict) -> dict:
             "error": str(e),
         }
 
-    result = screen_page(url, status_code, html)
+    result = screen_fetched(url, status_code, html, str(resp.url), resp.history)
     result["id"] = fund_id
-    result["error"] = None
-    # A permanent off-domain redirect means the source was absorbed/shut down.
-    result["defunct"] = detect_defunct_redirect(url, str(resp.url), resp.history)
     return result
+
+
+def apply_screen(c: dict, result: dict, now: str, *, via: str | None = None) -> bool:
+    """Write one screening result into candidate `c`; True if `c` changed.
+
+    via=None is EC2's own fetch: a refusal opens a Mini request and the step
+    holds (status unchanged, nothing judged); an answer clears that block.
+    via="mini" is a page the Mini fetched: judged the same way, marked in
+    screening_signals, and the block stays (EC2 itself is still refused).
+    """
+    blocked = result.get("blocked")
+    if blocked:
+        url = blocked["url"]
+        if record_block(c, "screen", blocked["http_status"], blocked["title"], url,
+                        kind="page", urls=[url], now=now):
+            log.warning("%s: screening refused (HTTP %s); waiting for the Mini",
+                        c["id"], blocked["http_status"])
+            return True
+        # Trial or Mini already tried 3 nights: the original rule (not accessible).
+        result = {"passed": False, "reason": f"Refused (HTTP {blocked['http_status']})",
+                  "signals": {"status_code": blocked["http_status"]}, "error": None,
+                  "defunct": None}
+
+    status = (result.get("signals") or {}).get("status_code")
+    if (via is None and not blocked and waiting_on_mini(c, "screen")
+            and (result.get("error") or not (isinstance(status, int) and 200 <= status < 300))):
+        log.warning("%s: screening got no answer (%s) while the Mini's is due; unchanged",
+                    c["id"], result.get("error") or f"HTTP {status}")
+        return False
+
+    if result.get("error"):
+        log.warning("Screening failed for %s: %s", c["id"], result["error"])
+        # Record failure so it's visible; auto-retried next run
+        set_status(c, "screen_failed")
+        c["last_screened_at"] = now
+        c["screening_reason"] = result.get("reason", result["error"])
+        return True
+
+    if via is None and not blocked:
+        clear_block(c, "screen")
+
+    if result.get("defunct"):
+        log.warning("Defunct source %s: %s", c["id"], result["defunct"])
+        set_status(c, "rejected")
+        c["last_screened_at"] = now
+        c["is_publicly_accessible"] = False
+        c["screening_reason"] = "Rejected — " + result["defunct"]
+        return True
+
+    set_status(c, "screened")
+    c["is_publicly_accessible"] = result["passed"]
+    c["has_article_index"] = result["passed"]
+    c["last_screened_at"] = now
+    signals = dict(result["signals"])
+    if via:
+        signals["via"] = via
+    c["screening_signals"] = signals
+    c["screening_reason"] = result["reason"]
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -313,38 +396,15 @@ def main() -> None:
 
         now = datetime.now(BJT).isoformat()
 
-        if result.get("error"):
-            log.warning("Screening failed for %s: %s", c["id"], result["error"])
-            if not args.dry_run:
-                # Record failure so it's visible; auto-retried next run
-                set_status(c, "screen_failed")
-                c["last_screened_at"] = now
-                c["screening_reason"] = result.get("reason", result["error"])
-                updated_count += 1
-            continue
-
-        if result.get("defunct"):
-            log.warning("Defunct source %s: %s", c["id"], result["defunct"])
-            if not args.dry_run:
-                set_status(c, "rejected")
-                c["last_screened_at"] = now
-                c["is_publicly_accessible"] = False
-                c["screening_reason"] = "Rejected — " + result["defunct"]
-                updated_count += 1
-            else:
-                log.info("[DRY RUN] Would REJECT %s (defunct): %s",
-                         c["id"], result["defunct"])
-            continue
-
         if not args.dry_run:
-            set_status(c, "screened")
-            c["is_publicly_accessible"] = result["passed"]
-            c["has_article_index"] = result["passed"]
-            c["last_screened_at"] = now
-            c["screening_signals"] = result["signals"]
-            c["screening_reason"] = result["reason"]
-            updated_count += 1
-        else:
+            if apply_screen(c, result, now):
+                updated_count += 1
+        elif result.get("blocked"):
+            log.info("[DRY RUN] Would record a block for %s (HTTP %s)",
+                     c["id"], result["blocked"]["http_status"])
+        elif result.get("defunct"):
+            log.info("[DRY RUN] Would REJECT %s (defunct): %s", c["id"], result["defunct"])
+        elif not result.get("error"):
             log.info("[DRY RUN] Would update %s: passed=%s, reason=%s",
                      c["id"], result["passed"], result["reason"])
 

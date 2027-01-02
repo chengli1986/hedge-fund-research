@@ -1107,3 +1107,51 @@ def test_first_live_nights_count_even_with_no_record():
     assert la.missing_nights({"20261219": "missing"}, "20261219", "20261220") == 0
     enable = {"mode": "live", "changed_at": "2026-12-20T05:00:00+08:00"}
     assert hc.live_start_day(enable) == "20261221"
+
+
+# ---------------------------------------------------------- gmia-candidate-assist (DISCOVERY-FALLBACK §4.1④)
+
+def test_candidate_assist_is_a_report_task_on_both_sides():
+    rx = _receiver()
+    assert "gmia-candidate-assist" in hc.REPORT_TASKS
+    assert "gmia-candidate-assist" in rx.REPORT_TASKS
+    assert "gmia-candidate-assist" in hr.TASKS and "gmia-candidate-assist" in hr.HANDLERS
+
+
+def test_receiver_takes_and_checks_a_candidate_assist_report(tmp_path):
+    rx = _receiver()
+    rid = "20261231T211000Z"
+    rc, out = _call(rx, f"report-put gmia-candidate-assist {rid}",
+                    _tar([("receipt.json", _receipt("gmia-candidate-assist", rid), "f")]),
+                    root=tmp_path)
+    assert rc == 1 and "assist.json" in out.decode()
+    rc, out = _call(rx, f"report-put gmia-candidate-assist {rid}",
+                    _tar([("receipt.json", _receipt("gmia-candidate-assist", rid), "f"),
+                          ("assist.json", b'{"schema": 1, "requests": []}', "f"),
+                          ("files/acme/p0.html", b"<html></html>", "f")]), root=tmp_path)
+    assert rc == 0, out
+
+
+def test_candidate_assist_runs_are_filed_once(env):
+    base, root = env
+    go_live(root)
+    rid = "20261230T211000Z"
+    _report(root, "gmia-candidate-assist", rid, LIVE_OK,
+            {"assist.json": json.dumps({"schema": 1, "requests": []}),
+             "files/acme/p0.html": "<html>x</html>"})
+    assert hr.run(root, base_dir=base, send=lambda *a: True) == 0
+    dest = base / "data" / "candidate-assist" / rid
+    assert json.loads((dest / "assist.json").read_text())["schema"] == 1
+    assert (dest / "files" / "acme" / "p0.html").read_text() == "<html>x</html>"
+    (dest / "assist.json").write_text("{}")             # already filed: never copied again
+    assert hr.run(root, base_dir=base, send=lambda *a: True) == 0
+    assert (dest / "assist.json").read_text() == "{}"
+
+
+def test_shadow_candidate_assist_runs_are_not_filed(env):
+    base, root = env
+    go_live(root)
+    _report(root, "gmia-candidate-assist", "20261230T211000Z",
+            dict(LIVE_OK, purpose="shadow", epoch=0), {"assist.json": "{}"})
+    assert hr.run(root, base_dir=base, send=lambda *a: True) == 0
+    assert not (base / "data" / "candidate-assist").exists()

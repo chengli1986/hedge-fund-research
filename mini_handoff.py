@@ -3,14 +3,16 @@
 
 EC2 stays the only writer of data/articles.jsonl and content/ (TASKBOOK §4.1).
 Each night the Mini takes EC2's snapshot, runs stages 0/1/1b/2 on a private
-copy, and returns what changed as a batch (HANDOFF_CONTRACT §3). Four other
-tasks (nightly regression, health probe, content audit, A/B gate) run here
-too and send a receipt each (§5). Every fetch is in compliance mode
-(gmia_compliance: GMIA_COMPLIANT=1, a headful browser, GMIA_RUN_ENV=mini).
+copy, and returns what changed as a batch (HANDOFF_CONTRACT §3). Five other
+tasks (nightly regression, health probe, candidate assist, content audit,
+A/B gate) run here too and send a receipt each (§5). Every fetch is in
+compliance mode (gmia_compliance: GMIA_COMPLIANT=1, a headful browser,
+GMIA_RUN_ENV=mini).
 
     python3 mini_handoff.py fetch                    # 03:45 BJT: stages 0-2 -> batch
     python3 mini_handoff.py nightly-test             # 03:30 BJT
     python3 mini_handoff.py health                   # 04:30 BJT: site-side probe
+    python3 mini_handoff.py candidate-assist         # 05:10 BJT: pages EC2 was refused (DISCOVERY-FALLBACK)
     python3 mini_handoff.py content-audit [--accept ID ...]   # Sun 06:05 BJT
     python3 mini_handoff.py ab-gate                  # Mon 07:20 BJT
     python3 mini_handoff.py push                     # resend whatever is still unacknowledged
@@ -76,7 +78,8 @@ RC_OK, RC_STAGE, RC_CONFIG, RC_NO_SNAPSHOT, RC_PUSH, RC_NO_OUTPUT = 0, 1, 2, 3, 
 # EC2's cron-wrapper timeouts (ec2-health 12-20); the probe must be back before
 # EC2's 04:50 health page, 20 minutes after it starts.
 TASK_TIMEOUT_S = {"gmia-nightly-test": 450, "gmia-fetcher-health": 1080,
-                  "gmia-content-audit": 1200, "gmia-ab-gate": 600}
+                  "gmia-content-audit": 1200, "gmia-ab-gate": 600,
+                  "gmia-candidate-assist": 1800}     # 1500 s budget inside (DISCOVERY-FALLBACK §4.1③)
 
 
 class HandoffError(Exception):
@@ -1120,7 +1123,9 @@ def run_task(root: Path, ch, task: str, argv_for, attachments_for, *, with_conte
         if prepare:
             prepare(code)
         deadline = time.time() + TASK_TIMEOUT_S[task]
-        env = {**stage_env(root, manifest["purpose"]), **(extra_env or {})}
+        # The snapshot id tells a task whether it runs on today's export or a
+        # local fallback (candidate assist opens nothing on a stale one).
+        env = {**stage_env(root, manifest["purpose"]), **(extra_env or {}), "GMIA_SNAPSHOT_ID": sid}
         inherit_msci_pause(snap, env)
         task_log = root / "logs" / "tasks" / f"{task}-{run_id}.log"
         rc, timed_out = run_stage([py, *argv_for(code, out)], code, env, deadline, task_log)
@@ -1165,6 +1170,22 @@ def cmd_health(root: Path, ch, py: str = sys.executable) -> int:
     return run_task(root, ch, "gmia-fetcher-health",
                     lambda code, out: ["scripts/gmia-fetcher-health.py", "--site-only", str(out),
                                        "--include-validated"],
+                    attach, py=py, needs=("fund_candidates.json",))
+
+
+def cmd_candidate_assist(root: Path, ch, py: str = sys.executable) -> int:
+    """Open the pages EC2 was refused; assist.json and files/ go back as the
+    receipt (DISCOVERY-FALLBACK §4.1③, CANDIDATE_ASSIST_CONTRACT §2)."""
+    def attach(code, out):
+        p = out / "assist.json"
+        if not p.is_file():
+            return None
+        files = {"assist.json": p}
+        files.update({str(f.relative_to(out)): f for f in sorted((out / "files").rglob("*"))
+                      if f.is_file()})
+        return files
+    return run_task(root, ch, "gmia-candidate-assist",
+                    lambda code, out: ["scripts/candidate_assist.py", "--out", str(out)],
                     attach, py=py, needs=("fund_candidates.json",))
 
 
@@ -1219,7 +1240,8 @@ def cmd_ab_gate(root: Path, ch, py: str = sys.executable) -> int:
                     attach, py=py, prepare=prepare, needs=("ab-gate.jsonl",))
 
 
-COMMANDS = ("fetch", "nightly-test", "health", "content-audit", "ab-gate", "push")
+COMMANDS = ("fetch", "nightly-test", "health", "candidate-assist", "content-audit", "ab-gate",
+            "push")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1255,6 +1277,8 @@ def _main(argv: list[str] | None = None) -> int:
                 return cmd_nightly_test(root, ch)
             if args.command == "health":
                 return cmd_health(root, ch)
+            if args.command == "candidate-assist":
+                return cmd_candidate_assist(root, ch)
             if args.command == "content-audit":
                 return cmd_content_audit(root, ch, args.accept)
             if args.command == "ab-gate":

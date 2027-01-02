@@ -196,9 +196,11 @@ stored before a selector fix may carry page chrome and read as `body_shrunk`;
 the report shows how much of today's text was inside the old body, and
 `--accept` records a checked fetch so later audits compare against it.
 
-## Mac Mini fetch handoff (in development)
+## Mac Mini fetch handoff
 
-Moving the site-facing stages (0, 1, 1b, 2) and four site-facing jobs to a Mac Mini, with EC2 as the only writer of `data/` and `content/`. Task book: `docs/mini-migration/TASKBOOK.md`; wire contract for the Mini side: `docs/mini-migration/HANDOFF_CONTRACT.md`. EC2 side merged 2026-12-20, **not deployed**: the handoff mode is `off` (`python3 handoff_import.py --status`), no cron line or key is installed, and switching needs the steps in the contract §7.
+The site-facing stages (0, 1, 1b, 2) and four site-facing jobs run on a Mac Mini; EC2 stays the only writer of `data/` and `content/`. Task book: `docs/mini-migration/TASKBOOK.md`; wire contract: `docs/mini-migration/HANDOFF_CONTRACT.md`. Switched to live on 2026-12-27 (`python3 handoff_import.py --status`); rollback is the contract §7.
+
+**Discovery fallback, phase 1** (`docs/mini-migration/DISCOVERY-FALLBACK.md`, data contract `CANDIDATE_ASSIST_CONTRACT.md`): when a candidate-discovery step on EC2 is refused (403, 429, a block page), the step records `access_block` + `mini_request` and holds; the Mini's 05:10 BJT task `gmia-candidate-assist` opens that URL once in its windowed browser and reports back; EC2 files it at 07:50 (`handoff_reports.py`) and the 09:03 discovery run's Stage 0 (`scripts/apply_candidate_assist.py`) hands it to the same judge-and-write function (`via: "mini"`). Three nights without getting through withdraw the request. Candidates with an open block stay out of EC2 trials until phase 2.
 
 ## Tests
 

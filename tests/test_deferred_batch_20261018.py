@@ -243,7 +243,7 @@ def test_a_triggered_synthesis_goes_through_cron_wrapper():
     assert ('nohup "$CRON_WRAPPER" --name gmia-fetcher-synthesis --timeout 1200 --lock --' in DISC)
 
 
-def _report(tmp_path, cands, trial_queue_ids):
+def _report(tmp_path, cands, trial_queue_ids, extra_files=()):
     """Run the wrapper's report code against a temp repo, SMTP unset."""
     import os
     import re
@@ -252,14 +252,14 @@ def _report(tmp_path, cands, trial_queue_ids):
     code = code.replace('    print("WARNING: SMTP not configured, report not sent")',
                         '    open(os.environ["OUT_HTML"], "w").write(html)\n'
                         '    print("WARNING: SMTP not configured, report not sent")')
-    (tmp_path / "config").mkdir()
+    (tmp_path / "config").mkdir(parents=True)
     (tmp_path / "config" / "fund_candidates.json").write_text(json.dumps(cands))
     (tmp_path / "config" / "sources.json").write_text('{"sources": []}')
     (tmp_path / "gmia-trial-manager.py").write_text(
         f"def get_trial_queue(state):\n    import json\n"
         f"    return [c for c in json.load(open('{tmp_path}/config/fund_candidates.json'))"
         f" if c['id'] in {trial_queue_ids!r}]\n")
-    for f in ("status_util.py", "detect_stalled_candidates.py"):
+    for f in ("status_util.py", "detect_stalled_candidates.py", *extra_files):
         (tmp_path / f).write_text((ROOT / f).read_text())
     script = tmp_path / "report.py"
     script.write_text(code)
@@ -278,3 +278,17 @@ def test_the_report_escapes_candidate_text_and_counts_the_real_queue(tmp_path):
     assert "<b>X&Co</b>" not in page and "&lt;b&gt;X&amp;Co&lt;/b&gt;" in page
     assert "<script>" not in page and "<i>t</i>" not in page and "<u>" not in page
     assert "Queue 1</span>" in page          # LOW is visitable but never trialled
+
+
+def test_the_report_has_the_mini_section_and_survives_without_it(tmp_path):
+    """DISCOVERY-FALLBACK §4.1⑤: the section is on top; when it cannot be
+    built the mail still goes out without it."""
+    cands = [{"id": "a", "name": "Acme", "status": "discovered",
+              "access_block": {"stage": "screen", "http_status": 403},
+              "mini_request": {"id": "a:screen:t", "kind": "page", "stage": "screen",
+                               "urls": ["u"], "requested_at": "2026-12-30T09:05:00+08:00",
+                               "attempts": 0, "counted_days": []}}]
+    out = _report(tmp_path / "with", cands, [], extra_files=("candidate_assist_report.py",))
+    assert "Mini 代办" in out and "Acme" in out
+    out = _report(tmp_path / "without", cands, [])
+    assert "Mini 代办" not in out and "Candidate Fund Discovery Report" in out

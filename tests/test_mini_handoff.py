@@ -129,6 +129,15 @@ STUBS = {
         else:
             json.dump({"findings": []}, open(out + "/content-audit-20261221.json", "w"))
     """,
+    "scripts/candidate_assist.py": """
+        import json, os, sys
+        out = sys.argv[sys.argv.index("--out") + 1]
+        os.makedirs(out + "/files/acme", exist_ok=True)
+        open(out + "/files/acme/p0.html", "wb").write(b"<html>raw</html>")
+        json.dump({"schema": 1, "snapshot_id": os.environ.get("GMIA_SNAPSHOT_ID"),
+                   "candidates": json.load(open("config/fund_candidates.json"))},
+                  open(out + "/assist.json", "w"))
+    """,
     "tests/test_nightly_stub.py": """
         def test_ok():
             assert True
@@ -440,6 +449,62 @@ def test_nightly_test_runs_pytest_in_a_scratch_copy(mini):
     assert rc in (mh.RC_OK, 5)     # pytest exits 5 when the stub repo has no nightly test
 
 
+def test_candidate_assist_sends_assist_json_and_its_files(mini):
+    """05:10 BJT: DISCOVERY-FALLBACK §4.1③, CANDIDATE_ASSIST_CONTRACT §2."""
+    base, root, mroot, ch, plan = mini
+    sid = issue(root, base)
+    add_to_snapshot(root, sid, "fund_candidates.json", b'[{"id": "acme"}]')
+    assert mh.cmd_candidate_assist(mroot, ch) == mh.RC_OK
+    rec, d = _receipt(root, "gmia-candidate-assist")
+    assert rec["exit_code"] == 0
+    a = json.loads((d / "assist.json").read_text())
+    assert a["snapshot_id"] == sid                   # the task is told which snapshot it runs on
+    assert a["candidates"] == [{"id": "acme"}]       # EC2's copy, never the repository's
+    assert (d / "files" / "acme" / "p0.html").read_bytes() == b"<html>raw</html>"
+    assert not any((mroot / "tasks" / "gmia-candidate-assist").iterdir())
+
+
+class NoSnapshotChannel(LocalChannel):
+    """EC2 answers everything but the snapshot listing."""
+
+    def call(self, command, data=b"", timeout=0):
+        if command == "snapshot-latest":
+            self.calls.append(command)
+            return 255, b""
+        return super().call(command, data, timeout)
+
+
+def test_candidate_assist_on_the_local_fallback_snapshot_is_told_its_old_id(mini):
+    """run_task falls back to the newest local snapshot; the task must see
+    that snapshot's id to know it is stale (§4.1③)."""
+    base, root, mroot, ch, plan = mini
+    old = issue(root, base, day="20261221")
+    add_to_snapshot(root, old, "fund_candidates.json", b"[]")
+    assert mh.cmd_candidate_assist(mroot, ch) == mh.RC_OK
+    issue(root, base, day="20261222")                # never reaches the Mini
+    assert mh.cmd_candidate_assist(mroot, NoSnapshotChannel(root, base)) == mh.RC_OK
+    _, d = _receipt(root, "gmia-candidate-assist")
+    assert json.loads((d / "assist.json").read_text())["snapshot_id"] == old
+
+
+def test_candidate_assist_without_ec2s_candidates_stops(mini):
+    base, root, mroot, ch, plan = mini
+    issue(root, base)
+    assert mh.cmd_candidate_assist(mroot, ch) == mh.RC_CONFIG
+    assert _receipt(root, "gmia-candidate-assist")[0]["exit_code"] == mh.RC_CONFIG
+
+
+def test_candidate_assist_is_a_command_with_its_own_time_limit(monkeypatch, tmp_path):
+    assert mh.TASK_TIMEOUT_S["gmia-candidate-assist"] == 1800
+    assert "candidate-assist" in mh.COMMANDS
+    seen = []
+    monkeypatch.setattr(mh, "cmd_candidate_assist", lambda root, ch: seen.append(ch) or mh.RC_OK)
+    monkeypatch.setenv("GMIA_MINI_ROOT", str(tmp_path / "m"))
+    monkeypatch.setenv("GMIA_EC2", "u@h")
+    monkeypatch.setenv("GMIA_SSH_KEY", str(tmp_path / "key"))
+    assert mh.main(["candidate-assist"]) == mh.RC_OK and len(seen) == 1
+
+
 def test_a_task_that_succeeds_without_its_output_reports_failure(mini):
     base, root, mroot, ch, plan = mini
     issue(root, base)
@@ -454,7 +519,8 @@ def test_a_task_that_succeeds_without_its_output_reports_failure(mini):
 # TASKBOOK §4.3, in BJT: (weekday Mon=0 or None for daily, hour, minute)
 BJT_SLOTS = {"com.gmia.nightly-test": (None, 3, 30), "com.gmia.fetch": (None, 3, 45),
              "com.gmia.fetcher-health": (None, 4, 30), "com.gmia.content-audit": (6, 6, 5),
-             "com.gmia.ab-gate": (0, 7, 20)}
+             "com.gmia.ab-gate": (0, 7, 20),
+             "com.gmia.candidate-assist": (None, 5, 10)}     # DISCOVERY-FALLBACK §4.1③
 
 
 @pytest.mark.parametrize("label", sorted(BJT_SLOTS))

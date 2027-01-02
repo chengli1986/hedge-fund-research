@@ -98,3 +98,116 @@ def days_since_last_new_candidate(candidates: list[dict], now: datetime | None =
         return None
     today = (now or datetime.now(BJT)).astimezone(BJT).date()
     return (today - max(dates)).days
+
+
+# ---------------------------------------------------------------------------
+# Access blocks and Mini requests (DISCOVERY-FALLBACK.md §4.1,
+# docs/mini-migration/CANDIDATE_ASSIST_CONTRACT.md). One helper decides what
+# counts as "blocked" for every stage and for the Mini, so the two machines
+# cannot disagree.
+# ---------------------------------------------------------------------------
+
+BLOCK_STATUSES = (403, 429)
+MAX_MINI_NIGHTS = 3
+
+
+def _block_titles() -> tuple[str, ...]:
+    from gmia_browser_fetch import _BLOCK_TITLES
+    return _BLOCK_TITLES
+
+
+def page_title(html: str | bytes) -> str:
+    """The page's <title>, unescaped and stripped ("" if none)."""
+    import html as _html
+    import re
+    if isinstance(html, bytes):
+        html = html[:65536].decode("utf-8", "replace")
+    m = re.search(r"<title[^>]*>(.*?)</title", (html or "")[:65536], re.I | re.S)
+    return _html.unescape(m.group(1)).strip() if m else ""
+
+
+def block_title(title: str) -> str:
+    """`title` when it is a block or challenge page, else ""."""
+    t = (title or "").lower()
+    return title if any(b in t for b in _block_titles()) else ""
+
+
+def is_block(http_status: int | None, title: str = "") -> bool:
+    """403, 429, or a page whose title is a block/challenge page. Timeouts,
+    5xx and DNS errors are not blocks (they have no status here)."""
+    if http_status in BLOCK_STATUSES:
+        return True
+    return http_status is not None and http_status < 400 and bool(block_title(title))
+
+
+def decode_html(body: bytes, content_type: str | None) -> str:
+    """Text of a page body the way the discovery chain reads it: the charset
+    the Content-Type header names, else UTF-8 (httpx's default). A charset
+    declared only inside the HTML is not looked for (known limit, §7)."""
+    import re
+    m = re.search(r"charset=([\w.:-]+)", content_type or "", re.I)
+    enc = m.group(1).strip("\"'") if m else "utf-8"
+    try:
+        return body.decode(enc, "replace")
+    except LookupError:
+        return body.decode("utf-8", "replace")
+
+
+def pending_request(candidate: dict) -> dict | None:
+    """The candidate's open Mini request, or None."""
+    r = candidate.get("mini_request")
+    return r if isinstance(r, dict) else None
+
+
+def waiting_on_mini(candidate: dict, stage: str) -> bool:
+    """True while a Mini request for `stage` is open: only EC2's own 2xx answer
+    may end it (DISCOVERY-FALLBACK §4.1②; code review 1/3 #1)."""
+    r = pending_request(candidate)
+    return bool(r and r.get("stage") == stage)
+
+
+def record_block(candidate: dict, stage: str, http_status: int | None, title: str, url: str,
+                 *, kind: str, urls: list[str], now: str | None = None,
+                 in_trial: bool = False) -> bool:
+    """Record that EC2 was refused at `stage`; open a Mini request when allowed.
+
+    Returns True when the step must hold (a request is open, so the caller
+    writes no result, changes no status and counts no failure), False when
+    the caller goes on with its original rule: the candidate is in a trial
+    (block recorded only), the Mini already tried this step for 3 nights, or
+    the Mini already answered this step (its pages were used; the step did
+    not move on, so asking again would only reopen the site every night).
+    A second block keeps the open request and its attempts.
+    """
+    now = now or now_iso()
+    old = candidate.get("access_block") if isinstance(candidate.get("access_block"), dict) else {}
+    block = {"stage": stage, "http_status": http_status, "block_title": block_title(title) or None,
+             "url": url, "at": now}
+    same = old.get("stage") == stage
+    exhausted = bool(old.get("mini_exhausted")) and same
+    if exhausted:
+        block["mini_exhausted"] = True
+    answered = old.get("mini_result") if same else None
+    if answered:
+        block["mini_result"] = answered
+    candidate["access_block"] = block
+    if pending_request(candidate):
+        return True
+    if in_trial or exhausted or answered:
+        return False
+    candidate["mini_request"] = {"id": f"{candidate['id']}:{stage}:{now}", "kind": kind,
+                                 "stage": stage, "urls": list(urls), "requested_at": now,
+                                 "attempts": 0, "counted_days": []}
+    return True
+
+
+def clear_block(candidate: dict, stage: str) -> bool:
+    """EC2 got through `stage` itself: drop that stage's block and request."""
+    block = candidate.get("access_block")
+    if not isinstance(block, dict) or block.get("stage") != stage:
+        return False
+    candidate.pop("access_block", None)
+    r = pending_request(candidate)
+    if r and r.get("stage") == stage:
+        candidate.pop("mini_request", None)
+    return True
